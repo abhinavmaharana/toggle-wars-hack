@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { SimProvider, useSim } from "./SimProvider";
+import { UnlockDialog } from "./UnlockDialog";
 
 const TABS = [
   { href: "/", label: "Home" },
@@ -42,6 +43,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const on = (href: string) => (href === "/" ? path === "/" : path.startsWith(href));
   return (
     <SimProvider>
+      <a className="skip" href="#main">Skip to content</a>
       <nav>
         <div className="w">
           <Link className="logo" href="/">
@@ -70,6 +72,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
       </div>
       {children}
       <Toast />
+      <UnlockDialog />
     </SimProvider>
   );
 }

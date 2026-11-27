@@ -36,6 +36,53 @@ function Rise({ className = "", children, style }: { className?: string; childre
   );
 }
 
+const CHART_COLORS = ["#b9b6ae", "#ff7a2f", "#4f46ff"] as const;
+const CHART_LABELS = ["Control", "WhatsApp", "AI call"] as const;
+
+/** Prepaid conversion per arm as simulated orders accumulate. Drawn from the simulator, not hand-drawn. */
+function ConversionChart() {
+  const [sim] = useState(() => initialState());
+  const n = sim.hist[0].length;
+  const x = (i: number) => 40 + (i / Math.max(1, n - 1)) * 740;
+  const y = (v: number) => 210 - Math.min(1, v / 0.3) * 180;
+  const last = [0, 1, 2].map((a) => sim.hist[a][n - 1] ?? 0);
+  return (
+    <div className="chartw">
+      <svg viewBox="0 0 800 260" width="100%" role="img" aria-label="Prepaid conversion by arm as simulated orders grow">
+        <g stroke="#ece9e2">
+          {[30, 90, 150, 210].map((v) => (
+            <line key={v} x1="40" x2="780" y1={v} y2={v} />
+          ))}
+        </g>
+        <text x="4" y="34">30%</text>
+        <text x="4" y="94">20%</text>
+        <text x="4" y="154">10%</text>
+        <text x="12" y="214">0%</text>
+        <text x="40" y="244">0 orders</text>
+        <text x="690" y="244">{sim.total.toLocaleString("en-IN")} orders</text>
+        {[0, 1, 2].map((a) => (
+          <polyline
+            key={a}
+            className="line"
+            points={sim.hist[a].map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ")}
+            fill="none"
+            stroke={CHART_COLORS[a]}
+            strokeWidth={a === 2 ? 4 : 3}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        ))}
+        {[0, 1, 2].map((a) => (
+          <text key={a} x="640" y={y(last[a]) - 10} style={{ fill: a === 2 ? "#4f46ff" : a === 1 ? "#d9591a" : undefined }}>
+            {CHART_LABELS[a]} · {(last[a] * 100).toFixed(1)}%
+          </text>
+        ))}
+        <circle cx="780" cy={y(last[2])} r="6" fill="#4f46ff" />
+      </svg>
+    </div>
+  );
+}
+
 function HeroConsole() {
   const [sim, setSim] = useState(() => initialState());
   const win = useRef<HTMLDivElement>(null);
@@ -111,7 +158,7 @@ export default function Home() {
   };
 
   return (
-    <div className="home">
+    <div className="home" id="main">
       <header className="hero">
         <div className="mesh" aria-hidden="true">
           <i />
@@ -195,31 +242,9 @@ export default function Home() {
             Prepaid conversion is the goal. Cancellations are the guardrail. Net cost is the rupee number you can take to the board.
           </p>
           <Rise className="panel" style={{ marginTop: 44 }}>
-            <div className="chartw">
-              <svg viewBox="0 0 800 260" width="100%" role="img" aria-label="Prepaid conversion by arm as orders grow">
-                <g stroke="#ece9e2">
-                  <line x1="40" x2="780" y1="30" y2="30" />
-                  <line x1="40" x2="780" y1="90" y2="90" />
-                  <line x1="40" x2="780" y1="150" y2="150" />
-                  <line x1="40" x2="780" y1="210" y2="210" />
-                </g>
-                <text x="4" y="34">30%</text>
-                <text x="4" y="94">20%</text>
-                <text x="4" y="154">10%</text>
-                <text x="12" y="214">0%</text>
-                <text x="40" y="244">0 orders</text>
-                <text x="700" y="244">3,000</text>
-                <path className="line" d="M40 150 C150 160 220 140 330 148 S560 140 780 146" fill="none" stroke="#b9b6ae" strokeWidth="3" strokeLinecap="round" />
-                <path className="line" d="M40 150 C150 150 220 118 330 112 S560 100 780 104" fill="none" stroke="#ff7a2f" strokeWidth="3" strokeLinecap="round" />
-                <path className="line" d="M40 150 C150 140 220 90 330 78 S560 62 780 58" fill="none" stroke="#4f46ff" strokeWidth="4" strokeLinecap="round" />
-                <circle cx="780" cy="58" r="6" fill="#4f46ff" />
-                <text x="640" y="50" style={{ fill: "#4f46ff" }}>AI call · 23.1%</text>
-                <text x="640" y="98" style={{ fill: "#d9591a" }}>WhatsApp · 17.4%</text>
-                <text x="640" y="136">Control · 11.8%</text>
-              </svg>
-            </div>
+            <ConversionChart />
             <p className="k" style={{ margin: "10px 0 0" }}>
-              Illustrative curve shape from the simulator. Real values come from Flagsmith results.
+              Simulated orders, seed 42. Real values come from Flagsmith results once it is connected.
             </p>
           </Rise>
         </div>

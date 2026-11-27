@@ -84,16 +84,16 @@ export default function ShopperPage() {
   };
 
   return (
-    <main className="w app">
+    <main className="w app" id="main">
       <section className="view">
         <div className="eyebrow">What the shopper sees</div>
         <h1>Same order, three different nudges.</h1>
         <p className="lede">Pick an arm and play the journey. Control gets nothing and pays on delivery.</p>
         <div className="stage">
           <div>
-            <div className="seg" role="tablist">
+            <div className="seg" role="group" aria-label="Choose an arm">
               {ARM_LABELS.map((l, i) => (
-                <button key={l} className={arm === i ? "on" : ""} onClick={() => choose(i)}>
+                <button key={l} className={arm === i ? "on" : ""} aria-pressed={arm === i} onClick={() => choose(i)}>
                   {l}
                 </button>
               ))}

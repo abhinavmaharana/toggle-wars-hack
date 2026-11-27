@@ -1,9 +1,17 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTween } from "@/components/useTween";
 import { STEPS, STEP_TAGS, useSim } from "@/components/SimProvider";
 import { ARMS, COLORS, inr, leader, lift, rate } from "@/lib/sim";
+
+function Lock() {
+  return (
+    <svg className="lk" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5z" />
+    </svg>
+  );
+}
 
 function Spark({ data, color }: { data: number[]; color: string }) {
   if (data.length < 2) return null;
@@ -65,15 +73,18 @@ function LiftRow({ arm }: { arm: 1 | 2 }) {
 }
 
 export default function LivePage() {
-  const { sim, running, stage, toggleRun, reset, rollOut, kill, say } = useSim();
+  const { sim, running, stage, toggleRun, autoStart, reset, rollOut, kill, say, unlocked, openDialog } = useSim();
   const [sel, setSel] = useState(2);
+  useEffect(() => {
+    autoStart();
+  }, [autoStart]);
   const lead = leader(sim);
   const net = Math.max(0, lift(sim, lead).net);
   const shown = useTween(net);
   const total = sim.arms[0].n + sim.arms[1].n + sim.arms[2].n;
 
   return (
-    <main className="w app">
+    <main className="w app" id="main">
       <section className="view">
         <div className="top">
           <div>
@@ -81,6 +92,12 @@ export default function LivePage() {
             <h1>Which nudge saves the most money?</h1>
           </div>
           <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+            <button className={"lockchip" + (unlocked ? " open" : "")} onClick={unlocked ? undefined : openDialog} disabled={unlocked}>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                {unlocked ? <path d="M7 11V8a5 5 0 0 1 9.5-2M5 11h14v10H5z" /> : <path d="M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5z" />}
+              </svg>
+              {unlocked ? "Controls unlocked" : "Read-only demo · Unlock"}
+            </button>
             <span className={"pill" + (running ? " on" : "")}>
               <i />
               <span>{running ? "Streaming simulated orders" : "Paused"}</span>
@@ -104,6 +121,7 @@ export default function LivePage() {
             <div className="k">
               {total} simulated orders · {ARMS[lead]} leading
             </div>
+            <div className="src">Data source: simulator. Flagsmith not connected yet.</div>
           </div>
           <div style={{ maxWidth: 300 }}>
             <div className="k">The flag decides, the experiment proves, the rollout ships.</div>
@@ -160,11 +178,11 @@ export default function LivePage() {
               ))}
             </div>
             <div className="ctl">
-              <button className="btn p" onClick={rollOut}>
-                Roll out winner
+              <button className={"btn p" + (unlocked ? "" : " locked")} onClick={rollOut} aria-disabled={!unlocked}>
+                {!unlocked && <Lock />}Roll out winner
               </button>
-              <button className="btn d" onClick={kill}>
-                Kill switch
+              <button className={"btn d" + (unlocked ? "" : " locked")} onClick={kill} aria-disabled={!unlocked}>
+                {!unlocked && <Lock />}Kill switch
               </button>
             </div>
           </div>

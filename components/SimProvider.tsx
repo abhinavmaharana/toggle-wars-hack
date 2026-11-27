@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { addOrders, initialState, type SimState } from "@/lib/sim";
+import type { CheckId } from "@/lib/trust";
 
 export const STEPS = ["Dark launch", "Allowlist", "Canary 5%", "Experiment", "Winner 95% + 5% holdout"] as const;
 export const STEP_TAGS = ["internal", "team", "5% live", "34/33/33", "95/5"] as const;
@@ -11,13 +12,21 @@ type Ctx = {
   running: boolean;
   stage: number;
   toggleRun: () => void;
+  /** Start the order stream once per visit, so Live opens with motion. */
+  autoStart: () => void;
   reset: () => void;
   rollOut: () => void;
   kill: () => void;
-  broken: boolean;
-  setBroken: (b: boolean) => void;
-  toast: string;
+  broken: ReadonlySet<CheckId>;
+  toggleBroken: (id: CheckId) => void;
+  fixAll: () => void;
+  unlocked: boolean;
+  setUnlocked: (u: boolean) => void;
+  dialogOpen: boolean;
+  openDialog: () => void;
+  closeDialog: () => void;
   say: (m: string) => void;
+  toast: string;
 };
 
 const SimContext = createContext<Ctx | null>(null);
@@ -32,9 +41,12 @@ export function SimProvider({ children }: { children: React.ReactNode }) {
   const [sim, setSim] = useState<SimState>(() => initialState());
   const [running, setRunning] = useState(false);
   const [stage, setStage] = useState(3);
-  const [broken, setBroken] = useState(false);
+  const [broken, setBroken] = useState<ReadonlySet<CheckId>>(new Set());
+  const [unlocked, setUnlocked] = useState(false);
+  const [dialogOpen, setDialogOpen] = useState(false);
   const [toast, setToast] = useState("");
   const hide = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const started = useRef(false);
 
   const say = useCallback((m: string) => {
     setToast(m);
@@ -48,28 +60,56 @@ export function SimProvider({ children }: { children: React.ReactNode }) {
     return () => clearInterval(t);
   }, [running]);
 
+  // Ask the server whether this browser has already entered the passcode.
+  useEffect(() => {
+    fetch("/api/unlock")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j: { unlocked?: boolean } | null) => j && setUnlocked(Boolean(j.unlocked)))
+      .catch(() => {});
+  }, []);
+
   const value = useMemo<Ctx>(
     () => ({
       sim,
       running,
       stage,
       broken,
-      setBroken,
+      unlocked,
+      setUnlocked,
+      dialogOpen,
+      openDialog: () => setDialogOpen(true),
+      closeDialog: () => setDialogOpen(false),
       toast,
       say,
       toggleRun: () => setRunning((r) => !r),
+      autoStart: () => {
+        if (started.current) return;
+        started.current = true;
+        setRunning(true);
+      },
       reset: () => setSim(initialState()),
+      toggleBroken: (id) =>
+        setBroken((b) => {
+          const n = new Set(b);
+          if (n.has(id)) n.delete(id);
+          else n.add(id);
+          return n;
+        }),
+      fixAll: () => setBroken(new Set()),
       rollOut: () => {
+        if (!unlocked) return setDialogOpen(true);
         setStage(4);
         say("Winner live for 95%. Holdout stays on control.");
       },
       kill: () => {
+        if (!unlocked) return setDialogOpen(true);
         setStage(0);
         say("Kill switch: flag set back to control");
       },
     }),
-    [sim, running, stage, broken, toast, say],
+    [sim, running, stage, broken, unlocked, dialogOpen, toast, say],
   );
 
   return <SimContext.Provider value={value}>{children}</SimContext.Provider>;
 }
+

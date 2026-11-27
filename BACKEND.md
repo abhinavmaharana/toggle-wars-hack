@@ -107,11 +107,14 @@ Live experiment readout for `/live`. Prefer **real Flagsmith results**. If Flags
 ```
 The UI computes lift, 95% range and win probability from these counts (see `lib/sim.ts`: `lift`, `phi`). Keep that maths in one shared module so frontend and backend agree.
 
+### Passcode gate (already built)
+`app/api/unlock/route.ts` and `lib/auth.ts` exist. `POST /api/unlock` with `{ "passcode": "..." }` checks `DEMO_PASSCODE` and sets an httpOnly cookie. In `/api/rollout`, call `await isUnlocked()` from `lib/auth.ts` instead of reading a passcode from the body, and return 401 when it is false. For local dev, `.env.local` is set to a demo value (gitignored).
+
 ### `GET /api/rollout` and `POST /api/rollout`
 `GET` returns `{ "stage": 0-4, "locked": true|false, "flagValue": "..." }`.
 
-`POST` body `{ "action": "advance" | "rollout_winner" | "kill", "passcode": "string" }`.
-- Needs `DEMO_PASSCODE` to match, otherwise 401. If the env var is unset, treat the deployment as read-only (401).
+`POST` body `{ "action": "advance" | "rollout_winner" | "kill" }`.
+- Needs `await isUnlocked()` to be true (see the passcode gate above), otherwise 401. If `DEMO_PASSCODE` is unset the deployment is read-only (401).
 - Writes to Flagsmith through its **management/Admin API** (this needs an organisation API token; ask the owner for one and name the variable `FLAGSMITH_ADMIN_TOKEN`). Verify the endpoint in the docs.
 - `kill` always allowed and always sets the flag to `control`.
 - `advance` and `rollout_winner` return 409 while the experiment is locked.
