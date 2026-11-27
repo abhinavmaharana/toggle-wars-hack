@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useState } from "react";
+import { Tour } from "./Tour";
 import { SimProvider, useSim } from "./SimProvider";
 import { UnlockDialog } from "./UnlockDialog";
 
@@ -40,6 +42,7 @@ function Toast() {
 
 export function Shell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
+  const [tour, setTour] = useState(false);
   const on = (href: string) => (href === "/" ? path === "/" : path.startsWith(href));
   return (
     <SimProvider>
@@ -57,6 +60,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
               </Link>
             ))}
           </div>
+          <button className="tourbtn" onClick={() => setTour(true)}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z" /></svg>
+            Demo tour
+          </button>
           <span className="sim">simulated</span>
         </div>
       </nav>
@@ -71,6 +78,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
         ))}
       </div>
       {children}
+      <Tour open={tour} onClose={() => setTour(false)} />
       <Toast />
       <UnlockDialog />
     </SimProvider>

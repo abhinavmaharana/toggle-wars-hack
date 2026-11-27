@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import Link from "next/link";
+import { useEffect, useMemo, useState } from "react";
 import { useTween } from "@/components/useTween";
 import { STEPS, STEP_TAGS, useSim } from "@/components/SimProvider";
+import { computeTrust } from "@/lib/trust";
 import { ARMS, COLORS, inr, leader, lift, rate } from "@/lib/sim";
 
 function Lock() {
@@ -73,7 +75,8 @@ function LiftRow({ arm }: { arm: 1 | 2 }) {
 }
 
 export default function LivePage() {
-  const { sim, running, stage, toggleRun, autoStart, reset, rollOut, kill, say, unlocked, openDialog } = useSim();
+  const { sim, running, stage, toggleRun, autoStart, reset, rollOut, kill, say, unlocked, openDialog, broken, outage, toggleOutage } = useSim();
+  const trust = useMemo(() => computeTrust(sim, broken), [sim, broken]);
   const [sel, setSel] = useState(2);
   useEffect(() => {
     autoStart();
@@ -111,6 +114,14 @@ export default function LivePage() {
           </div>
         </div>
 
+        {outage && (
+          <div className="failopen" role="alert">
+            <b>Flagsmith unreachable. Failing open to control.</b>
+            <span>Every shopper gets the no-nudge experience, so checkout never breaks. These orders are excluded from the experiment until the flag service is back.</span>
+            <button className="btn" onClick={toggleOutage}>Restore Flagsmith</button>
+          </div>
+        )}
+
         <div className="hero">
           <div>
             <div className="k">Net saved per 100 COD orders</div>
@@ -122,6 +133,15 @@ export default function LivePage() {
               {total} simulated orders · {ARMS[lead]} leading
             </div>
             <div className="src">Data source: simulator. Flagsmith not connected yet.</div>
+            <div className="chips">
+              <Link className={"trustchip " + (trust.verdict === "do_not_trust" ? "bad" : "ok")} href="/trust">
+                <span aria-hidden="true">{trust.verdict === "do_not_trust" ? "!" : "✓"}</span>
+                {trust.verdict === "do_not_trust" ? `Do not trust yet: ${trust.failing} of 4 checks failing` : "Trust: all 4 checks pass"}
+              </Link>
+              <button className="trustchip fault" onClick={toggleOutage} aria-pressed={outage}>
+                {outage ? "Outage on" : "Simulate Flagsmith outage"}
+              </button>
+            </div>
           </div>
           <div style={{ maxWidth: 300 }}>
             <div className="k">The flag decides, the experiment proves, the rollout ships.</div>
@@ -193,8 +213,8 @@ export default function LivePage() {
           <div className="feed">
             {sim.feed.map((e) => (
               <div className="ev" key={e.id}>
-                <b>#{e.id}</b>COD · {ARMS[e.arm]}
-                <em className={e.converted ? "" : "n"}>{e.converted ? "Paid prepaid" : "Stays COD"}</em>
+                <b>#{e.id}</b>COD · {e.failOpen ? "Control, failed open" : ARMS[e.arm]}
+                <em className={e.converted ? "" : "n"}>{e.failOpen ? "Not counted" : e.converted ? "Paid prepaid" : "Stays COD"}</em>
               </div>
             ))}
           </div>

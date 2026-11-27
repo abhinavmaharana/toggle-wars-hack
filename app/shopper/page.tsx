@@ -125,7 +125,7 @@ export default function ShopperPage() {
             </div>
           </div>
           <div>
-            <div className="phone">
+            <div className="phone" data-arm={arm}>
               <div className="scr">
                 <div className="st0">
                   <span>9:41</span>

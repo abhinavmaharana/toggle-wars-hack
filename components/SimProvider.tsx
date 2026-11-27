@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { addOrders, initialState, type SimState } from "@/lib/sim";
+import { addOrders, addOutageOrders, initialState, type SimState } from "@/lib/sim";
 import type { CheckId } from "@/lib/trust";
 
 export const STEPS = ["Dark launch", "Allowlist", "Canary 5%", "Experiment", "Winner 95% + 5% holdout"] as const;
@@ -17,6 +17,9 @@ type Ctx = {
   reset: () => void;
   rollOut: () => void;
   kill: () => void;
+  /** Demo fault: Flagsmith unreachable, SDK fails open to control. */
+  outage: boolean;
+  toggleOutage: () => void;
   broken: ReadonlySet<CheckId>;
   toggleBroken: (id: CheckId) => void;
   fixAll: () => void;
@@ -42,6 +45,7 @@ export function SimProvider({ children }: { children: React.ReactNode }) {
   const [running, setRunning] = useState(false);
   const [stage, setStage] = useState(3);
   const [broken, setBroken] = useState<ReadonlySet<CheckId>>(new Set());
+  const [outage, setOutage] = useState(false);
   const [unlocked, setUnlocked] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [toast, setToast] = useState("");
@@ -56,9 +60,9 @@ export function SimProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!running) return;
-    const t = setInterval(() => setSim((s) => addOrders(s, 8)), 800);
+    const t = setInterval(() => setSim((s) => (outage ? addOutageOrders(s, 3) : addOrders(s, 8))), 800);
     return () => clearInterval(t);
-  }, [running]);
+  }, [running, outage]);
 
   // Ask the server whether this browser has already entered the passcode.
   useEffect(() => {
@@ -74,6 +78,8 @@ export function SimProvider({ children }: { children: React.ReactNode }) {
       running,
       stage,
       broken,
+      outage,
+      toggleOutage: () => setOutage((o) => !o),
       unlocked,
       setUnlocked,
       dialogOpen,
@@ -107,7 +113,7 @@ export function SimProvider({ children }: { children: React.ReactNode }) {
         say("Kill switch: flag set back to control");
       },
     }),
-    [sim, running, stage, broken, unlocked, dialogOpen, toast, say],
+    [sim, running, stage, broken, outage, unlocked, dialogOpen, toast, say],
   );
 
   return <SimContext.Provider value={value}>{children}</SimContext.Provider>;

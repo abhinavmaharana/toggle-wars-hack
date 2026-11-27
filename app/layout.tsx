@@ -9,8 +9,11 @@ const dmMono = DM_Mono({ variable: "--font-dm-mono", subsets: ["latin"], weight:
 const devanagari = Noto_Sans_Devanagari({ variable: "--font-devanagari", subsets: ["devanagari"], weight: ["400", "600"] });
 
 export const metadata: Metadata = {
-  title: "PrepaidPilot",
+  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000"),
+  title: { default: "PrepaidPilot", template: "%s · PrepaidPilot" },
   description: "Turn Cash on Delivery into prepaid, and prove it in rupees. The flag decides, the experiment proves, the rollout ships.",
+  openGraph: { title: "PrepaidPilot", siteName: "PrepaidPilot", type: "website" },
+  twitter: { card: "summary_large_image" },
 };
 
 export const viewport: Viewport = { viewportFit: "cover", themeColor: "#fbfaf8" };

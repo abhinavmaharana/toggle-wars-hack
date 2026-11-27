@@ -19,7 +19,7 @@ export const COLORS = ["#8b8f9c", "#ff7a2f", "#4f46ff"] as const;
 export const POOL = 6000;
 
 export type ArmStats = { n: number; c: number; x: number };
-export type OrderEvent = { id: number; arm: ArmIndex; converted: boolean };
+export type OrderEvent = { id: number; arm: ArmIndex; converted: boolean; failOpen?: boolean };
 
 export type SimState = {
   seed: number;
@@ -121,6 +121,20 @@ export function addOrders(prev: SimState, count: number): SimState {
   const st = clone(prev);
   for (let i = 0; i < count; i++) step(st);
   snap(st);
+  return st;
+}
+
+/**
+ * Orders placed while Flagsmith is unreachable. The SDK fails open to control, so these shoppers get
+ * no nudge and are excluded from the experiment (they never count toward an arm).
+ */
+export function addOutageOrders(prev: SimState, count: number): SimState {
+  const st = clone(prev);
+  for (let i = 0; i < count; i++) {
+    st.nextId++;
+    st.feed.unshift({ id: st.nextId, arm: 0, converted: false, failOpen: true });
+    if (st.feed.length > 5) st.feed.pop();
+  }
   return st;
 }
 

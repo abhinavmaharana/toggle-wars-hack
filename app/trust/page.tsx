@@ -63,7 +63,7 @@ export default function TrustPage() {
                 </div>
               ))}
             </div>
-            <div className="k" style={{ marginTop: 10 }}>
+            <div className="k">
               Pink tick = expected share. χ² = {t.split.chi.toFixed(1)} (fails above {CHI_LIMIT.toFixed(1)}).
             </div>
             <BreakButton id="split" label="Break this check" />
@@ -82,7 +82,7 @@ export default function TrustPage() {
                 </span>
               ))}
             </div>
-            <div className="k" style={{ marginTop: 10 }}>
+            <div className="k">
               {t.sticky.checked.toLocaleString("en-IN")} repeat orders checked, {t.sticky.violations} got a different arm.
             </div>
             <BreakButton id="sticky" label="Break this check" />
