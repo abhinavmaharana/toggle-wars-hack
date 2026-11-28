@@ -201,10 +201,13 @@ export function SimProvider({ children }: { children: React.ReactNode }) {
           say(j.error ?? "Rollout change failed");
           return false;
         }
-        setStage(j.stage);
-        setDeployed(j.policyThreshold);
+        // Reload the whole state at once: setting the stage before the counts would briefly pair
+        // "no experiment" with the old orders and show the wrong status.
+        if (!(await refresh())) {
+          setStage(j.stage);
+          setDeployed(j.policyThreshold);
+        }
         say(j.errors?.length ? `${done(j)} Flagsmith reported: ${j.errors[0]}` : done(j));
-        await refresh();
         return true;
       } catch {
         say("Could not reach the server");
