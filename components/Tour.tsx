@@ -7,7 +7,7 @@ import { useSim } from "./SimProvider";
 type Step = { route: string; tag: string; title: string; body: string; act?: "break" | "fix" };
 
 const STEPS: Step[] = [
-  { route: "/", tag: "The problem", title: "AI calls are not the product. Knowing when they pay is.", body: "A returned COD order costs a brand about ₹250. An AI call costs ₹5.50 and a WhatsApp message ₹0.12, so the right nudge depends on the cart." },
+  { route: "/", tag: "The problem", title: "AI calls are not the product. Knowing when they pay is.", body: "A returned COD order is an expected loss of about ₹250 for a brand. An AI call costs ₹5.50 and a WhatsApp marketing message about ₹0.75, so the right nudge depends on the cart." },
   { route: "/live", tag: "The flag decides", title: "One flag splits shoppers three ways.", body: "cod_intervention sends 34% to control, 33% to WhatsApp and 33% to an AI voice call. A shopper always lands in the same arm, and cart value travels with every order." },
   { route: "/live", tag: "The experiment proves", title: "Read the bars, not the guess.", body: "The metric is net_saved_inr per order. Each bar is the likely range of the gain over control, with the chance to beat control shown beside it." },
   { route: "/live", tag: "The policy", title: "The experiment writes the rule.", body: "Fitted trends cross at a cart value. Below it WhatsApp earns more, above it the AI call does. That threshold becomes the policy and the rupee number above." },

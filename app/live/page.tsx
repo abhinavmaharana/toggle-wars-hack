@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useTween } from "@/components/useTween";
 import { STEPS, STEP_TAGS, useSim } from "@/components/SimProvider";
 import { PolicyChart } from "@/components/PolicyChart";
-import { computePolicy } from "@/lib/policy";
+import { MIN_ARM_ORDERS, computePolicy } from "@/lib/policy";
 import { computeTrust } from "@/lib/trust";
 import { ARMS, COLORS, FLAG_EXPERIMENT, FLAG_POLICY, MONTHLY_ORDERS, inr, inr2, leader, lift, netPerOrder } from "@/lib/sim";
 
@@ -78,13 +78,13 @@ function LiftRow({ arm }: { arm: 1 | 2 }) {
 }
 
 export default function LivePage() {
-  const { sim, running, stage, deployed, toggleRun, autoStart, reset, rollOut, kill, say, unlocked, openDialog, broken, outage, toggleOutage } = useSim();
+  const { sim, loaded, running, starting, stage, deployed, flagsmith, canDrive, experimentId, toggleRun, autoStart, advance, reset, rollOut, kill, say, unlocked, openDialog, broken, outage, toggleOutage } = useSim();
   const trust = useMemo(() => computeTrust(sim, broken), [sim, broken]);
   const policy = useMemo(() => computePolicy(sim), [sim]);
   const [sel, setSel] = useState(2);
   useEffect(() => {
-    autoStart();
-  }, [autoStart]);
+    if (loaded) autoStart();
+  }, [loaded, autoStart]);
   const lead = leader(sim);
   const shown = useTween(policy.ready ? policy.gainPer100 : 0);
   const total = sim.arms[0].n + sim.arms[1].n + sim.arms[2].n;
@@ -97,6 +97,57 @@ export default function LivePage() {
     ["Generated policy", per ? per.policy : null, "p"],
   ];
   const top = per ? Math.max(per.control, per.whatsapp, per.ai, per.policy, 1) : 1;
+  const run = runState();
+
+  /** One plain-language line on what the console is doing right now, and what to press next. */
+  function runState(): { tone: "idle" | "live" | "ready" | "done"; title: string; text: string; progress: number | null } | null {
+    if (!loaded) return null;
+    if (starting)
+      return { tone: "live", title: "Starting a new Flagsmith experiment…", text: "Creating the run in Flagsmith and splitting shoppers 34 / 33 / 33.", progress: null };
+    if (stage === 0 && total === 0)
+      return {
+        tone: "idle",
+        title: "Ready for a fresh run",
+        text: "Press Start orders: a new Flagsmith experiment starts, simulated orders stream in, and the numbers fill in live.",
+        progress: null,
+      };
+    if (stage < 3)
+      return {
+        tone: "idle",
+        title: stage === 0 ? "No experiment running: the kill switch is on" : `No experiment running: rollout is at ${STEPS[stage]}`,
+        text: `Every order goes to control and nothing is measured.${total > 0 ? " The numbers below are from the last experiment." : ""} Press Start orders to begin a new Flagsmith experiment.`,
+        progress: null,
+      };
+    if (stage === 4)
+      return {
+        tone: "done",
+        title: `Policy live in Flagsmith: ${FLAG_POLICY} = ${inr(deployed ?? 0)}`,
+        text: `New orders under ${inr(deployed ?? 0)} get WhatsApp, at or above it the AI call, and 5% stay on control. The numbers below are from the finished experiment.`,
+        progress: null,
+      };
+    const wa = Math.min(sim.arms[1].n, MIN_ARM_ORDERS);
+    const ai = Math.min(sim.arms[2].n, MIN_ARM_ORDERS);
+    const exp = `Experiment${experimentId ? ` #${experimentId}` : ""} running in Flagsmith`;
+    if (policy.ready)
+      return {
+        tone: "ready",
+        title: `${exp}: enough data, the policy is ready`,
+        text: `${
+          policy.mode === "all_ai"
+            ? "So far the AI call wins at every cart value."
+            : policy.mode === "all_whatsapp"
+              ? "So far WhatsApp wins at every cart value."
+              : `Under ${inr(policy.threshold ?? 0)} send WhatsApp, at or above it the AI call.`
+        } Deploy it to Flagsmith below, or keep streaming to firm it up.`,
+        progress: null,
+      };
+    return {
+      tone: running ? "live" : "idle",
+      title: exp,
+      text: `${running ? "Measuring" : "Paused at"} ${total.toLocaleString("en-IN")} orders. The policy appears once WhatsApp and the AI call each have ${MIN_ARM_ORDERS} orders (now ${wa} and ${ai}).${running ? "" : " Press Start orders to keep measuring."}`,
+      progress: (wa + ai) / (2 * MIN_ARM_ORDERS),
+    };
+  }
   const lakh = (policy.gainMonthly / 100000).toFixed(1);
 
   return (
@@ -118,14 +169,29 @@ export default function LivePage() {
               <i />
               <span>{running ? "Streaming simulated orders" : "Paused"}</span>
             </span>
-            <button className="btn p" onClick={toggleRun}>
-              {running ? "Pause orders" : "Start orders"}
+            <button className="btn p" onClick={toggleRun} disabled={starting} title={canDrive ? undefined : "Unlock to send simulated orders through Flagsmith"}>
+              {running ? "Pause orders" : starting ? "Starting…" : "Start orders"}
             </button>
             <button className="btn" onClick={reset}>
               Reset
             </button>
           </div>
         </div>
+
+        {run && (
+          <div className={"runstate " + run.tone} role="status" aria-live="polite">
+            <i aria-hidden="true" />
+            <div>
+              <b>{run.title}</b>
+              <span>{run.text}</span>
+              {run.progress !== null && (
+                <div className="runbar" aria-hidden="true">
+                  <div style={{ width: `${Math.round(run.progress * 100)}%` }} />
+                </div>
+              )}
+            </div>
+          </div>
+        )}
 
         {outage && (
           <div className="failopen" role="alert">
@@ -145,7 +211,17 @@ export default function LivePage() {
             <div className="k">
               {total.toLocaleString("en-IN")} simulated orders · at {MONTHLY_ORDERS.toLocaleString("en-IN")} COD orders a month that is about {policy.ready ? `₹${lakh} lakh` : "…"} a month
             </div>
-            <div className="src">Data source: simulator. Flagsmith not connected yet. Monthly figure is an estimate.</div>
+            <div className="src">
+              {flagsmith
+                ? `Data source: simulated orders sent through Flagsmith experiment #${flagsmith.experimentId} (${flagsmith.status}). ${
+                    flagsmith.arms.some((a) => a.exposures > 0)
+                      ? `Flagsmith readout${
+                          flagsmith.asOf ? ` at ${new Date(flagsmith.asOf).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}` : ""
+                        }: ${flagsmith.arms.map((a) => `${a.key} ${a.exposures.toLocaleString("en-IN")} exposed, ${inr(a.netSavedInr)}`).join(" · ")}.`
+                      : "Flagsmith is computing its readout; it refreshes about every 2 minutes."
+                  } Monthly figure is an estimate.`
+                : `Data source: simulated orders recorded by this server${loaded ? "" : " (loading)"}. Flagsmith readout not available yet. Monthly figure is an estimate.`}
+            </div>
             <div className="chips">
               <Link className={"trustchip " + (trust.verdict === "do_not_trust" ? "bad" : "ok")} href="/trust">
                 <span aria-hidden="true">{trust.verdict === "do_not_trust" ? "!" : "✓"}</span>
@@ -177,7 +253,7 @@ export default function LivePage() {
                   )}
           </h2>
           <p className="polsub">
-            An AI call costs {inr2(5.5)} and a WhatsApp message {inr2(0.12)}. The call converts more as the cart grows, so it only pays for itself above a threshold. Dots are what we observed, lines are the fitted trend.
+            An AI call costs {inr2(5.5)} and a WhatsApp marketing message about {inr2(0.75)}. The call converts more as the cart grows, so it only pays for itself above a threshold. Dots are what we observed, lines are the fitted trend.
           </p>
           <div className="polgrid">
             <div>
@@ -253,7 +329,19 @@ export default function LivePage() {
                 <button
                   key={s}
                   className={"st" + (i < stage ? " d" : "") + (i === stage ? " n" : "")}
-                  onClick={() => say(i === 3 ? "Experiment running. Flag is locked." : i < stage ? "Already complete" : "Use Deploy policy")}
+                  onClick={() =>
+                    i === stage + 1 && stage < 3
+                      ? advance()
+                      : say(
+                          i === 3 && stage === 3
+                            ? "Experiment running. Flag is locked."
+                            : i <= stage
+                              ? "Already complete"
+                              : stage === 3
+                                ? "Use Deploy policy"
+                                : "Step up one stage at a time",
+                        )
+                  }
                 >
                   <i />
                   {s}
@@ -294,7 +382,7 @@ export default function LivePage() {
           </div>
         </div>
         <p className="note">
-          Simulated orders, never real shoppers. Assumptions, all estimates: a returned COD order costs about ₹250, a WhatsApp message ₹0.12, an AI voice call ₹5.50. The AI call is assumed to convert better on larger carts. Offer discount excluded.
+          Simulated orders, never real shoppers. Assumptions, all estimates: a returned COD order is an expected loss of about ₹250, a WhatsApp marketing message about ₹0.75 (vendor-reported ₹0.70-0.80), an AI voice call ₹5.50. Every converted order is net of the ₹30 prepaid discount. The AI call is assumed to convert better on larger carts.
         </p>
       </section>
     </main>

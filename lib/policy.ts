@@ -53,7 +53,8 @@ export type Policy = {
   orders: number;
 };
 
-const MIN_ARM_ORDERS = 150;
+/** Orders needed in each of the WhatsApp and AI call arms before a policy is generated. */
+export const MIN_ARM_ORDERS = 150;
 const round50 = (v: number) => Math.round(v / 50) * 50;
 
 export function computePolicy(sim: SimState): Policy {
