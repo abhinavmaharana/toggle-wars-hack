@@ -65,8 +65,28 @@ function parseConfig(v: unknown): ArmConfig | null {
   }
 }
 
-/** Evaluate the flags for one identity. Throws FlagsmithError on any network or API failure. */
+// Assignment cache. Flagsmith buckets deterministically on the identifier, so an identity's arm does
+// not change while the flag config is unchanged. Caching keeps a simulated demo (thousands of orders
+// from a pool of repeat shoppers) inside the free plan's API quota. Cleared whenever this server
+// changes the flags (rollout, kill switch), and expired after a few minutes in case they change elsewhere.
+const CACHE_MS = 5 * 60 * 1000;
+const cache = globalThis as unknown as { __ppAssign?: Map<string, { a: Assignment; at: number }> };
+const assignments = () => (cache.__ppAssign ??= new Map());
+
+export function clearAssignments() {
+  assignments().clear();
+}
+
+/** Evaluate the flags for one identity (cached). Throws FlagsmithError on any network or API failure. */
 export async function assign(identity: string, traits: Record<string, number | string>): Promise<Assignment> {
+  const hit = assignments().get(identity);
+  if (hit && Date.now() - hit.at < CACHE_MS) return hit.a;
+  const a = await assignFresh(identity, traits);
+  assignments().set(identity, { a, at: Date.now() });
+  return a;
+}
+
+async function assignFresh(identity: string, traits: Record<string, number | string>): Promise<Assignment> {
   let res: Response;
   try {
     res = await fetch(`${EDGE_URL}identities/`, {

@@ -78,13 +78,13 @@ function LiftRow({ arm }: { arm: 1 | 2 }) {
 }
 
 export default function LivePage() {
-  const { sim, running, stage, deployed, toggleRun, autoStart, reset, rollOut, kill, say, unlocked, openDialog, broken, outage, toggleOutage } = useSim();
+  const { sim, loaded, running, stage, deployed, flagsmith, canDrive, toggleRun, autoStart, advance, reset, rollOut, kill, say, unlocked, openDialog, broken, outage, toggleOutage } = useSim();
   const trust = useMemo(() => computeTrust(sim, broken), [sim, broken]);
   const policy = useMemo(() => computePolicy(sim), [sim]);
   const [sel, setSel] = useState(2);
   useEffect(() => {
-    autoStart();
-  }, [autoStart]);
+    if (loaded) autoStart();
+  }, [loaded, autoStart]);
   const lead = leader(sim);
   const shown = useTween(policy.ready ? policy.gainPer100 : 0);
   const total = sim.arms[0].n + sim.arms[1].n + sim.arms[2].n;
@@ -118,7 +118,7 @@ export default function LivePage() {
               <i />
               <span>{running ? "Streaming simulated orders" : "Paused"}</span>
             </span>
-            <button className="btn p" onClick={toggleRun}>
+            <button className="btn p" onClick={toggleRun} title={canDrive ? undefined : "Unlock to send simulated orders through Flagsmith"}>
               {running ? "Pause orders" : "Start orders"}
             </button>
             <button className="btn" onClick={reset}>
@@ -145,7 +145,17 @@ export default function LivePage() {
             <div className="k">
               {total.toLocaleString("en-IN")} simulated orders · at {MONTHLY_ORDERS.toLocaleString("en-IN")} COD orders a month that is about {policy.ready ? `₹${lakh} lakh` : "…"} a month
             </div>
-            <div className="src">Data source: simulator. Flagsmith not connected yet. Monthly figure is an estimate.</div>
+            <div className="src">
+              {flagsmith
+                ? `Data source: simulated orders sent through Flagsmith experiment #${flagsmith.experimentId} (${flagsmith.status}). ${
+                    flagsmith.arms.some((a) => a.exposures > 0)
+                      ? `Flagsmith readout${
+                          flagsmith.asOf ? ` at ${new Date(flagsmith.asOf).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}` : ""
+                        }: ${flagsmith.arms.map((a) => `${a.key} ${a.exposures.toLocaleString("en-IN")} exposed, ${inr(a.netSavedInr)}`).join(" · ")}.`
+                      : "Flagsmith is computing its readout; it refreshes about every 2 minutes."
+                  } Monthly figure is an estimate.`
+                : `Data source: simulated orders recorded by this server${loaded ? "" : " (loading)"}. Flagsmith readout not available yet. Monthly figure is an estimate.`}
+            </div>
             <div className="chips">
               <Link className={"trustchip " + (trust.verdict === "do_not_trust" ? "bad" : "ok")} href="/trust">
                 <span aria-hidden="true">{trust.verdict === "do_not_trust" ? "!" : "✓"}</span>
@@ -253,7 +263,19 @@ export default function LivePage() {
                 <button
                   key={s}
                   className={"st" + (i < stage ? " d" : "") + (i === stage ? " n" : "")}
-                  onClick={() => say(i === 3 ? "Experiment running. Flag is locked." : i < stage ? "Already complete" : "Use Deploy policy")}
+                  onClick={() =>
+                    i === stage + 1 && stage < 3
+                      ? advance()
+                      : say(
+                          i === 3 && stage === 3
+                            ? "Experiment running. Flag is locked."
+                            : i <= stage
+                              ? "Already complete"
+                              : stage === 3
+                                ? "Use Deploy policy"
+                                : "Step up one stage at a time",
+                        )
+                  }
                 >
                   <i />
                   {s}

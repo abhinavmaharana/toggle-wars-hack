@@ -6,6 +6,39 @@ export const UNLOCK_COOKIE = "pp_unlock";
 
 const digest = (s: string) => createHash("sha256").update(`prepaidpilot:${s}`).digest();
 
+export const FLAG_CONTROLS_OPEN = "demo_controls_open";
+const OPEN_CACHE_MS = 15_000;
+const g = globalThis as unknown as { __ppOpen?: { v: boolean; at: number } };
+
+/**
+ * Flagsmith flag `demo_controls_open`. On: every visitor can stream orders, deploy the policy and use
+ * the kill switch, with no passcode. Off: DEMO_PASSCODE is required. Toggled in Flagsmith, no redeploy.
+ * Fails closed: if Flagsmith cannot be read, the controls are locked.
+ */
+export async function demoOpen(): Promise<boolean> {
+  const c = g.__ppOpen;
+  if (c && Date.now() - c.at < OPEN_CACHE_MS) return c.v;
+  let v = false;
+  try {
+    const key = process.env.FLAGSMITH_SERVER_KEY || process.env.FLAGSMITH_ENVIRONMENT_KEY;
+    if (key) {
+      const r = await fetch("https://edge.api.flagsmith.com/api/v1/flags/", {
+        headers: { "X-Environment-Key": key },
+        signal: AbortSignal.timeout(3000),
+        cache: "no-store",
+      });
+      if (r.ok) {
+        const flags = (await r.json()) as { enabled: boolean; feature: { name: string } }[];
+        v = flags.some((f) => f.feature.name === FLAG_CONTROLS_OPEN && f.enabled);
+      }
+    }
+  } catch {
+    v = false;
+  }
+  g.__ppOpen = { v, at: Date.now() };
+  return v;
+}
+
 /** True when a server passcode is configured. Without one the deployment is read-only. */
 export function passcodeConfigured(): boolean {
   return Boolean(process.env.DEMO_PASSCODE);
@@ -23,8 +56,19 @@ export function unlockToken(): string {
   return digest(process.env.DEMO_PASSCODE ?? "").toString("hex");
 }
 
+/**
+ * May this request drive simulated traffic? Unlocked, or a local dev server with no passcode set.
+ * Simulated traffic spends the Flagsmith API quota, so a public deploy needs the passcode.
+ */
+export async function canDrive(): Promise<boolean> {
+  if (await demoOpen()) return true;
+  if (!passcodeConfigured()) return process.env.NODE_ENV !== "production";
+  return isUnlocked();
+}
+
 /** For route handlers that change the flag (rollout, kill switch): is this request unlocked? */
 export async function isUnlocked(): Promise<boolean> {
+  if (await demoOpen()) return true;
   if (!passcodeConfigured()) return false;
   const jar = await cookies();
   const v = jar.get(UNLOCK_COOKIE)?.value;

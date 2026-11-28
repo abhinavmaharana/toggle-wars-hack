@@ -1,26 +1,50 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { computePolicy } from "@/lib/policy";
-import { FLAG_POLICY, addOrders, addOutageOrders, initialState, inr, type SimState } from "@/lib/sim";
+import { FLAG_POLICY, initialState, inr, type SimState } from "@/lib/sim";
 import type { CheckId } from "@/lib/trust";
+
+// Console state, backed by the server. The server sends simulated orders through Flagsmith
+// (POST /api/simulate), rebuilds this SimState from what it actually recorded (GET /api/state), and
+// writes the rollout and kill switch to Flagsmith (POST /api/rollout). The pages read the same
+// SimState shape the old in-browser simulator produced, so their maths and design are unchanged.
 
 export const STEPS = ["Dark launch", "Allowlist", "Canary 5%", "Experiment", "Policy live + 5% holdout"] as const;
 export const STEP_TAGS = ["internal", "team", "5% live", "34/33/33", "95/5"] as const;
 
+/** Orders sent per server round trip while streaming, and the pause between round trips. */
+const BATCH = 25;
+const PAUSE_MS = 700;
+const POLL_MS = 5000;
+
+export type FlagsmithReadout = {
+  experimentId: number;
+  status: string;
+  asOf: string | null;
+  arms: { key: string; exposures: number; netSavedInr: number }[];
+} | null;
+
 type Ctx = {
   sim: SimState;
+  /** True once the first server state has arrived. */
+  loaded: boolean;
   running: boolean;
   stage: number;
   /** Value of the deployed prepaid_policy_threshold flag, or null when no policy is live. */
   deployed: number | null;
+  /** Flagsmith's own experiment readout (exposures and net_saved_inr sum per arm), when available. */
+  flagsmith: FlagsmithReadout;
+  /** May this browser send simulated orders (unlocked, or a local server without a passcode)? */
+  canDrive: boolean;
   toggleRun: () => void;
   /** Start the order stream once per visit, so Live opens with motion. */
   autoStart: () => void;
   reset: () => void;
   rollOut: () => void;
   kill: () => void;
-  /** Demo fault: Flagsmith unreachable, SDK fails open to control. */
+  /** Move the rollout ladder one step up (dark launch → allowlist → canary → experiment). */
+  advance: () => void;
+  /** Demo fault: orders take the fail-open path, as if Flagsmith were unreachable. */
   outage: boolean;
   toggleOutage: () => void;
   broken: ReadonlySet<CheckId>;
@@ -43,11 +67,23 @@ export function useSim(): Ctx {
   return c;
 }
 
+type StateResponse = {
+  sim: Omit<SimState, "seen">;
+  rollout: { stage: number; policyThreshold: number | null };
+  canDrive: boolean;
+  flagsmith: FlagsmithReadout;
+};
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
 export function SimProvider({ children }: { children: React.ReactNode }) {
-  const [sim, setSim] = useState<SimState>(() => initialState());
+  const [sim, setSim] = useState<SimState>(() => initialState(0));
+  const [loaded, setLoaded] = useState(false);
   const [running, setRunning] = useState(false);
   const [stage, setStage] = useState(3);
   const [deployed, setDeployed] = useState<number | null>(null);
+  const [flagsmith, setFlagsmith] = useState<FlagsmithReadout>(null);
+  const [canDrive, setCanDrive] = useState(false);
   const [broken, setBroken] = useState<ReadonlySet<CheckId>>(new Set());
   const [outage, setOutage] = useState(false);
   const [unlocked, setUnlocked] = useState(false);
@@ -55,18 +91,79 @@ export function SimProvider({ children }: { children: React.ReactNode }) {
   const [toast, setToast] = useState("");
   const hide = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const started = useRef(false);
+  const outageRef = useRef(outage);
+  useEffect(() => {
+    outageRef.current = outage;
+  }, [outage]);
 
   const say = useCallback((m: string) => {
     setToast(m);
     clearTimeout(hide.current);
-    hide.current = setTimeout(() => setToast(""), 2200);
+    hide.current = setTimeout(() => setToast(""), 3200);
   }, []);
 
+  const refresh = useCallback(async (): Promise<StateResponse | null> => {
+    try {
+      const r = await fetch("/api/state", { cache: "no-store" });
+      if (!r.ok) return null;
+      const j = (await r.json()) as StateResponse;
+      setSim({ ...j.sim, seen: new Uint8Array(0) });
+      setStage(j.rollout.stage);
+      setDeployed(j.rollout.policyThreshold);
+      setFlagsmith(j.flagsmith);
+      setCanDrive(j.canDrive);
+      setLoaded(true);
+      return j;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  // First load, and again whenever the passcode state changes (it decides canDrive).
+  useEffect(() => {
+    const t = setTimeout(() => void refresh(), 0);
+    return () => clearTimeout(t);
+  }, [refresh, unlocked]);
+
+  // While paused, keep the view in step with the server (another tab, a curl, the Flagsmith readout).
+  useEffect(() => {
+    if (running) return;
+    const t = setInterval(() => void refresh(), POLL_MS);
+    return () => clearInterval(t);
+  }, [running, refresh]);
+
+  // Streaming: send a batch through the real pipeline, read the new state, repeat.
   useEffect(() => {
     if (!running) return;
-    const t = setInterval(() => setSim((s) => (outage ? addOutageOrders(s, 4) : addOrders(s, 30))), 800);
-    return () => clearInterval(t);
-  }, [running, outage]);
+    let live = true;
+    (async () => {
+      while (live) {
+        let res: Response | null = null;
+        try {
+          res = await fetch("/api/simulate", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ orders: BATCH, outage: outageRef.current }),
+          });
+        } catch {
+          res = null;
+        }
+        if (!live) break;
+        if (res && !res.ok) {
+          const j = (await res.json().catch(() => ({}))) as { error?: string };
+          setRunning(false);
+          if (res.status === 401) setDialogOpen(true);
+          say(j.error ?? "Could not send orders");
+          break;
+        }
+        await refresh();
+        await wait(PAUSE_MS);
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [running, refresh, say]);
 
   // Ask the server whether this browser has already entered the passcode.
   useEffect(() => {
@@ -76,12 +173,38 @@ export function SimProvider({ children }: { children: React.ReactNode }) {
       .catch(() => {});
   }, []);
 
+  const rollout = useCallback(
+    async (action: "advance" | "deploy_policy" | "kill", done: (j: { stage: number; policyThreshold: number | null }) => string) => {
+      if (!unlocked) return setDialogOpen(true);
+      say("Writing to Flagsmith…");
+      try {
+        const r = await fetch("/api/rollout", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }) });
+        const j = (await r.json()) as { error?: string; stage: number; policyThreshold: number | null; errors?: string[] };
+        if (r.status === 401) {
+          setUnlocked(false);
+          setDialogOpen(true);
+        }
+        if (!r.ok) return say(j.error ?? "Rollout change failed");
+        setStage(j.stage);
+        setDeployed(j.policyThreshold);
+        say(j.errors?.length ? `${done(j)} Flagsmith reported: ${j.errors[0]}` : done(j));
+        void refresh();
+      } catch {
+        say("Could not reach the server");
+      }
+    },
+    [unlocked, say, refresh],
+  );
+
   const value = useMemo<Ctx>(
     () => ({
       sim,
+      loaded,
       running,
       stage,
       deployed,
+      flagsmith,
+      canDrive,
       broken,
       outage,
       toggleOutage: () => setOutage((o) => !o),
@@ -92,13 +215,20 @@ export function SimProvider({ children }: { children: React.ReactNode }) {
       closeDialog: () => setDialogOpen(false),
       toast,
       say,
-      toggleRun: () => setRunning((r) => !r),
+      toggleRun: () => {
+        if (!running && !canDrive) {
+          setDialogOpen(true);
+          return;
+        }
+        setRunning((r) => !r);
+      },
       autoStart: () => {
-        if (started.current) return;
+        if (started.current || !canDrive || stage !== 3) return;
         started.current = true;
         setRunning(true);
       },
-      reset: () => setSim(initialState()),
+      reset: () =>
+        say("Reset is off: Flagsmith keeps every event. Use the kill switch, then step the ladder back to Experiment for a fresh run."),
       toggleBroken: (id) =>
         setBroken((b) => {
           const n = new Set(b);
@@ -107,24 +237,13 @@ export function SimProvider({ children }: { children: React.ReactNode }) {
           return n;
         }),
       fixAll: () => setBroken(new Set()),
-      rollOut: () => {
-        if (!unlocked) return setDialogOpen(true);
-        const t = computePolicy(sim).threshold;
-        if (t === null) return say("Not enough orders to generate a policy yet");
-        setStage(4);
-        setDeployed(t);
-        say(`${FLAG_POLICY} set to ${inr(t)}. No redeploy.`);
-      },
-      kill: () => {
-        if (!unlocked) return setDialogOpen(true);
-        setStage(0);
-        setDeployed(null);
-        say("Kill switch: every order back to control");
-      },
+      rollOut: () => void rollout("deploy_policy", (j) => `${FLAG_POLICY} set to ${inr(j.policyThreshold ?? 0)} in Flagsmith. No redeploy.`),
+      kill: () => void rollout("kill", () => "Kill switch: every order back to control, policy unset in Flagsmith"),
+      advance: () =>
+        void rollout("advance", (j) => (j.stage === 3 ? "New Flagsmith experiment started, 34/33/33" : `Rollout moved to ${STEPS[j.stage]}`)),
     }),
-    [sim, running, stage, deployed, broken, outage, unlocked, dialogOpen, toast, say],
+    [sim, loaded, running, stage, deployed, flagsmith, canDrive, broken, outage, unlocked, dialogOpen, toast, say, rollout],
   );
 
   return <SimContext.Provider value={value}>{children}</SimContext.Provider>;
 }
-

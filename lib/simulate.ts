@@ -13,6 +13,13 @@ import { ARM_KEYS, dropEvents, getOrder, getSimCursor, putOrder, setSimCursor, t
 // Successive runs continue the stream, so orders are never re-used.
 
 export const MAX_ORDERS_PER_RUN = 500;
+/**
+ * Orders per seeded stream. Each new shopper costs one Flagsmith API call (repeat shoppers are cached),
+ * and the free plan allows 50,000 calls a month, so a stream stops here.
+ */
+export const MAX_ORDERS_PER_SEED = 8000;
+
+export class SimLimitError extends Error {}
 const CONCURRENCY = 8;
 
 export type SimulateResult = {
@@ -47,17 +54,20 @@ function batchingSink(): { sink: EventSink; events: FlagsmithEvent[] } {
 // One run at a time, so two requests never draw the same stretch of the stream.
 let running: Promise<unknown> = Promise.resolve();
 
-export function simulate(count: number, seed: number = SEED): Promise<SimulateResult> {
-  const run = running.then(() => doSimulate(count, seed));
+export function simulate(count: number, seed: number = SEED, opts: { outage?: boolean } = {}): Promise<SimulateResult> {
+  const run = running.then(() => doSimulate(count, seed, opts));
   running = run.catch(() => undefined);
   return run;
 }
 
-async function doSimulate(count: number, seed: number): Promise<SimulateResult> {
+async function doSimulate(count: number, seed: number, opts: { outage?: boolean }): Promise<SimulateResult> {
   const started = Date.now();
   const prev = getSimCursor();
   const cursor = prev && prev.seed === seed ? { ...prev } : { seed, state: seed, index: 0 };
   const fromIndex = cursor.index;
+  if (cursor.index >= MAX_ORDERS_PER_SEED)
+    throw new SimLimitError(`This stream has reached ${MAX_ORDERS_PER_SEED.toLocaleString("en-IN")} simulated orders, the cap that keeps the demo inside Flagsmith's free API quota.`);
+  count = Math.min(count, MAX_ORDERS_PER_SEED - cursor.index);
 
   // 1. Draw the orders exactly like lib/sim.ts.
   const drafts = Array.from({ length: count }, () => {
@@ -81,7 +91,11 @@ async function doSimulate(count: number, seed: number): Promise<SimulateResult> 
     const results = await Promise.all(
       chunk.map(async (d) => {
         if (getOrder(d.orderId)) return null; // already processed in an earlier run
-        const r = await processOrder({ orderId: d.orderId, phone: phoneOf(d.shopper), cartValueInr: d.cart, simulated: true }, exposures.sink);
+        const r = await processOrder(
+          { orderId: d.orderId, phone: phoneOf(d.shopper), cartValueInr: d.cart, simulated: true },
+          exposures.sink,
+          { outage: opts.outage },
+        );
         return r.ok ? { d, body: r.body } : null;
       }),
     );
@@ -89,6 +103,12 @@ async function doSimulate(count: number, seed: number): Promise<SimulateResult> 
       if (!x) continue;
       if (x.body.failedOpen) failedOpen++;
       else if (x.body.exposureLogged) placed.push({ orderId: x.d.orderId, arm: x.body.arm, r2: x.d.r2, r3: x.d.r3, cart: x.d.cart });
+      else {
+        // Outside the experiment (policy live or dark launch): no metric events, but the feed still
+        // shows what the simulated shopper did.
+        const o = getOrder(x.d.orderId);
+        if (o) putOrder({ ...o, feedConverted: x.d.r2 < rateFor(ARM_KEYS.indexOf(x.body.arm), x.d.cart) });
+      }
     }
   }
 

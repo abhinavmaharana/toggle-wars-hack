@@ -32,30 +32,47 @@ A **Demo tour** button in the nav walks through the whole story.
 
 ## Honest about what is real
 
-- **All traffic is simulated** and labelled so. The frontend runs on a seeded in-browser simulator (`lib/sim.ts`, seed 1).
+- **All traffic is simulated** and labelled so. The server simulator (`POST /api/simulate`, seed 1, same draws as `lib/sim.ts`) sends fake orders through the real pipeline: Flagsmith assigns the arm, and exposures and `net_saved_inr` events go to the live Flagsmith experiment.
 - Costs and savings are **estimates**: about ₹250 expected loss per returned COD order, about ₹0.75 per WhatsApp marketing message (vendor-reported ₹0.70-0.80; offer messages are marketing, not utility), ₹5.50 per AI call, and a ₹30 prepaid discount on every converted order. The assumption that the call converts better on larger carts is a simulation choice, not a measured result.
 - The monthly figure assumes 10,000 COD orders a month.
-- **Flagsmith is not connected yet.** The server pipeline (assignment, events, results, rollout, Sarvam Hindi call) is specified in [`BACKEND.md`](BACKEND.md). The policy maths in `lib/policy.ts` is the reference the backend must reuse.
+- **The cart-value cut is our code, not Flagsmith's.** Flagsmith's results page reports `net_saved_inr` per arm; it has no breakdown by cart value, so the threshold is computed by `lib/policy.ts` from the orders the server recorded.
+- Flagsmith Experimentation is in **beta**. Reading results and starting or ending experiments uses the endpoints the Flagsmith dashboard itself calls (not yet in the public docs); `/api/results` falls back to local counts if they fail.
+- Still to come: the Sarvam Hindi call (`/api/call`) and the server-side trust checks (`/api/trust`). The Trust Panel still computes from the console state.
 
 ## Run it
 
 ```bash
 npm install
+cp .env.example .env.local   # then fill in the keys below
 npm run dev
 ```
 
-Open <http://localhost:3000>.
+Open <http://localhost:3000/live>.
+
+**Flagsmith setup** (once per environment): a multivariate flag `cod_intervention` with variant keys `whatsapp` and `ai_voice` (control is the default value), a flag `prepaid_policy_threshold`, the metrics `net_saved_inr` (sum), `order_converted`, `order_cancelled`, `intervention_cost_inr`, and an experiment on `cod_intervention` with `net_saved_inr` as the primary metric. Later experiments are started from the console's rollout ladder.
+
+**Using the console** (`/live`):
+
+1. **Start orders** streams simulated orders through Flagsmith (about 25 per round trip). Locally, with no `DEMO_PASSCODE`, anyone can stream; with a passcode set, unlock first. A stream stops at 8,000 orders to stay inside Flagsmith's free API quota (50,000 calls a month; repeat shoppers are cached, so each new shopper costs one call).
+2. After about 500 orders the policy appears. It settles as more orders arrive.
+3. **Deploy policy** ends the Flagsmith experiment, writes `prepaid_policy_threshold`, and treats 95% of shoppers by the policy with a 5% holdout on control. Needs the passcode.
+4. **Kill switch** sends every order to control at once and unsets the threshold in Flagsmith.
+5. To run again, click the next rollout step: Dark launch → Allowlist → Canary 5% → Experiment. The Experiment step starts a fresh Flagsmith experiment, and the console counts from zero.
+
+Flagsmith recomputes its own readout about every 2 minutes; the console shows it under the headline number when it is ready.
 
 Environment variables (see `BACKEND.md`; never commit them):
 
 | Variable | Purpose |
 |---|---|
-| `DEMO_PASSCODE` | Unlocks **Deploy policy** and **Kill switch** on a public deploy. Unset means read-only |
-| `FLAGSMITH_ENVIRONMENT_KEY` | Client environment key (backend work) |
-| `FLAGSMITH_SERVER_KEY` | Server key (backend work) |
-| `FLAGSMITH_ADMIN_TOKEN` | Admin API token to write flags (backend work) |
-| `SARVAM_API_KEY` | Sarvam AI voice agents (backend work) |
+| `DEMO_PASSCODE` | Unlocks **Deploy policy**, **Kill switch** and order streaming. Unset: rollout is read-only; streaming works on a local dev server only |
+| `FLAGSMITH_ENVIRONMENT_KEY` | Client-side environment key: events API, and identifies the environment |
+| `FLAGSMITH_SERVER_KEY` | Server-side environment key (`ser.…`): flag assignment per identity |
+| `FLAGSMITH_ADMIN_TOKEN` | Organisation API key: experiments, results, writing flags |
+| `SARVAM_API_KEY` | Sarvam AI voice agents (not used yet) |
 | `NEXT_PUBLIC_SITE_URL` | Public URL, used for the Open Graph image |
+
+**Open or locked controls** are a Flagsmith flag, `demo_controls_open`. On: every visitor can stream orders, deploy the policy and use the kill switch, no passcode (it spends the Flagsmith quota, and anyone can press the kill switch). Off: `DEMO_PASSCODE` is required. Flip it in Flagsmith, no redeploy; the server re-reads it every 15 seconds and treats an unreadable flag as off.
 
 Put them in `.env.local`, which is gitignored.
 
@@ -64,17 +81,38 @@ npm run lint
 npm run build
 ```
 
+## API
+
+| Route | Does |
+|---|---|
+| `POST /api/orders` | A COD order: hash the phone, Flagsmith assigns the arm, exposure logged first, fail open to control |
+| `POST /api/events` | `order_converted`, `order_cancelled`, `intervention_cost_inr`, `net_saved_inr`; rejected without a prior exposure |
+| `POST /api/simulate` | `{ orders, seed?, outage? }` seeded simulated orders through the same pipeline |
+| `GET /api/results` | Per-arm results from Flagsmith (`source: "flagsmith"`) or local counts (`"local"`) |
+| `GET /api/policy` | The generated cart-value policy |
+| `GET/POST /api/rollout` | Ladder state; `advance`, `deploy_policy`, `kill` (passcode) |
+| `GET /api/state` | Everything the console reads, in one call |
+
+Local state (orders, events, rollout) lives in `.data/store.json`, gitignored. It holds hashed identities only, never a phone number.
+
 ## Stack
 
-Next.js 16 (App Router, Cache Components), React 19, TypeScript, Tailwind 4, Flagsmith (planned backend).
+Next.js 16 (App Router, Cache Components), React 19, TypeScript, Tailwind 4, Flagsmith (flags, Experimentation beta, Edge and Admin APIs).
 
 ## Layout
 
 ```
-app/            pages, Open Graph image, icon, passcode API
-components/     shell, tour, policy chart, sim provider
-lib/sim.ts      seeded simulator and statistics
-lib/policy.ts   policy generator (threshold, strategy comparison)
-lib/trust.ts    the four trust checks
+app/                  pages, API routes, Open Graph image, icon
+components/           shell, tour, policy chart, console state (SimProvider)
+lib/sim.ts            simulator draws, rates, costs, statistics (shared)
+lib/policy.ts         policy generator (threshold, strategy comparison)
+lib/trust.ts          the four trust checks
+lib/flagsmith.ts      assignment (Edge API) and events
+lib/flagsmith-admin.ts experiments, results, flag writes (Admin API)
+lib/pipeline.ts       order and event rules
+lib/simulate.ts       server simulator
+lib/rollout.ts        rollout ladder, deploy, kill switch
+lib/server-state.ts   console state rebuilt from recorded orders
+lib/store.ts          local store
 BACKEND.md      brief for the backend build
 ```

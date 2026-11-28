@@ -14,6 +14,7 @@ import {
   METRIC_EVENTS,
   addEvent,
   getOrder,
+  getRollout,
   hasOutcome,
   putOrder,
   type Arm,
@@ -74,7 +75,11 @@ const toResponse = (o: OrderRecord): OrderResponse => ({
  * no nudge and stays out of the experiment. Intent to treat: once the exposure is logged the order
  * counts in its arm even if the nudge later fails.
  */
-export async function processOrder(input: OrderInput, sink: EventSink = sendNow): Promise<Result<OrderResponse>> {
+export async function processOrder(
+  input: OrderInput,
+  sink: EventSink = sendNow,
+  opts: { outage?: boolean } = {},
+): Promise<Result<OrderResponse>> {
   const existing = getOrder(input.orderId);
   if (existing) return { ok: true, status: 200, body: toResponse(existing) };
 
@@ -95,8 +100,16 @@ export async function processOrder(input: OrderInput, sink: EventSink = sendNow)
     simulated: input.simulated,
   };
 
+  // Kill switch: control for everyone, at once, without waiting on Flagsmith.
+  if (getRollout().stage === 0) {
+    putOrder(base);
+    return { ok: true, status: 200, body: toResponse(base) };
+  }
+
   let a;
   try {
+    // Demo fault: behave exactly as if Flagsmith were unreachable.
+    if (opts.outage) throw new FlagsmithError("Simulated Flagsmith outage");
     a = await assign(identity, traits);
   } catch (e) {
     if (!(e instanceof FlagsmithError)) throw e;

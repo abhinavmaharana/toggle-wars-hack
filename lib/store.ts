@@ -24,6 +24,8 @@ export type OrderRecord = {
   nudge: "none" | "sent" | "failed" | "simulated";
   createdAt: number;
   simulated: boolean;
+  /** Simulator only, for the order feed: outcome of an order outside the experiment (policy live). Not a metric. */
+  feedConverted?: boolean;
 };
 
 export const METRIC_EVENTS = ["order_converted", "order_cancelled", "intervention_cost_inr", "net_saved_inr"] as const;
@@ -42,7 +44,16 @@ export type EventRecord = {
 /** Where the server-side simulator is in its seeded stream, so successive runs continue it. */
 export type SimCursor = { seed: number; state: number; index: number };
 
-type Data = { orders: Record<string, OrderRecord>; events: EventRecord[]; sim?: SimCursor };
+/** Rollout ladder position (0 dark launch .. 4 policy live) and the threshold this server deployed. */
+export type RolloutState = {
+  stage: number;
+  threshold: number | null;
+  updatedAt: number;
+  /** The Flagsmith experiment whose orders the console counts. Null/absent: count every exposed order. */
+  experimentId?: number | null;
+};
+
+type Data = { orders: Record<string, OrderRecord>; events: EventRecord[]; sim?: SimCursor; rollout?: RolloutState };
 
 const FILE = path.join(process.cwd(), ".data", "store.json");
 
@@ -115,6 +126,15 @@ export function getSimCursor(): SimCursor | undefined {
 
 export function setSimCursor(c: SimCursor) {
   load().sim = c;
+  scheduleSave();
+}
+
+export function getRollout(): RolloutState {
+  return load().rollout ?? { stage: 3, threshold: null, updatedAt: 0 };
+}
+
+export function setRollout(r: RolloutState) {
+  load().rollout = r;
   scheduleSave();
 }
 
