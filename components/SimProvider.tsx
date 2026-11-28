@@ -182,7 +182,7 @@ export function SimProvider({ children }: { children: React.ReactNode }) {
 
   const rollout = useCallback(
     async (
-      action: "advance" | "start_experiment" | "deploy_policy" | "kill",
+      action: "advance" | "start_experiment" | "deploy_policy" | "kill" | "reset",
       done: (j: { stage: number; policyThreshold: number | null }) => string,
     ): Promise<boolean> => {
       if (!unlocked) {
@@ -255,8 +255,10 @@ export function SimProvider({ children }: { children: React.ReactNode }) {
         started.current = true;
         setRunning(true);
       },
-      reset: () =>
-        say("Reset is off: Flagsmith keeps every event. Use the kill switch, then step the ladder back to Experiment for a fresh run."),
+      reset: () => {
+        setRunning(false);
+        void rollout("reset", () => "Reset: experiment ended in Flagsmith and the console is cleared. Press Start orders for a fresh run.");
+      },
       toggleBroken: (id) =>
         setBroken((b) => {
           const n = new Set(b);

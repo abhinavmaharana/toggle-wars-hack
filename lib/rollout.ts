@@ -5,7 +5,7 @@ import { computePolicy } from "./policy";
 import { resetReadout } from "./results";
 import { ensureRollout } from "./rollout-sync";
 import { serverSimState } from "./server-state";
-import { getRollout, setRollout } from "./store";
+import { getRollout, resetStore, setRollout } from "./store";
 
 // Rollout ladder, written to Flagsmith:
 //   0 dark launch   cod_intervention control for everyone, no policy
@@ -141,6 +141,19 @@ export async function kill(): Promise<RolloutView & { errors: string[] }> {
   await step(() => setTreatedShare(0));
   await step(() => setPolicyThreshold(null));
   clearAssignments();
+  return { ...(await getRolloutView()), errors };
+}
+
+/**
+ * Start over: end any running experiment and put the flags back to control in Flagsmith (the kill
+ * switch), then clear this server's console data. Flagsmith keeps the finished experiment and its
+ * events; the next Start orders begins a new experiment from zero.
+ */
+export async function resetAll(): Promise<RolloutView & { errors: string[] }> {
+  const { errors } = await kill();
+  resetStore();
+  setRollout({ stage: 0, threshold: null, updatedAt: Date.now(), experimentId: null });
+  resetReadout();
   return { ...(await getRolloutView()), errors };
 }
 

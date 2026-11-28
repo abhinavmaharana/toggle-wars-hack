@@ -3,7 +3,7 @@ import { canDrive } from "@/lib/auth";
 import { flagsmithReadout } from "@/lib/results";
 import { getRolloutView } from "@/lib/rollout";
 import { buildSimState } from "@/lib/server-state";
-import { ARM_KEYS } from "@/lib/store";
+import { ARM_KEYS, getRollout } from "@/lib/store";
 
 // Everything the console needs in one read: the simulator-shaped state rebuilt from what this server
 // sent through Flagsmith, the rollout state, and Flagsmith's own experiment readout.
@@ -11,7 +11,9 @@ import { ARM_KEYS } from "@/lib/store";
 export async function GET() {
   await connection();
   const [rollout, readout, drive] = await Promise.all([getRolloutView(), flagsmithReadout(), canDrive()]);
-  const snap = readout.snap;
+  // Only show Flagsmith's readout for the run this console is on; after a reset there is none yet.
+  const current = getRollout().experimentId ?? null;
+  const snap = readout.snap && current !== null && readout.snap.experimentId === current ? readout.snap : null;
   return Response.json({
     simulated: true,
     sim: buildSimState(),

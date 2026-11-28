@@ -104,6 +104,13 @@ export default function LivePage() {
     if (!loaded) return null;
     if (starting)
       return { tone: "live", title: "Starting a new Flagsmith experiment…", text: "Creating the run in Flagsmith and splitting shoppers 34 / 33 / 33.", progress: null };
+    if (stage === 0 && total === 0)
+      return {
+        tone: "idle",
+        title: "Ready for a fresh run",
+        text: "Press Start orders: a new Flagsmith experiment starts, simulated orders stream in, and the numbers fill in live.",
+        progress: null,
+      };
     if (stage < 3)
       return {
         tone: "idle",
