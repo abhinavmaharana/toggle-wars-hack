@@ -37,7 +37,8 @@ A **Demo tour** button in the nav walks through the whole story.
 - The monthly figure assumes 10,000 COD orders a month.
 - **The cart-value cut is our code, not Flagsmith's.** Flagsmith's results page reports `net_saved_inr` per arm; it has no breakdown by cart value, so the threshold is computed by `lib/policy.ts` from the orders the server recorded.
 - Flagsmith Experimentation is in **beta**. Reading results and starting or ending experiments uses the endpoints the Flagsmith dashboard itself calls (not yet in the public docs); `/api/results` falls back to local counts if they fail.
-- Still to come: the Sarvam Hindi call (`/api/call`) and the server-side trust checks (`/api/trust`). The Trust Panel still computes from the console state.
+- **Simulated orders never contact anyone.** A real AI call happens only for a real order (`simulated: false`) in the `ai_voice` arm, with the passcode, at most `SARVAM_MAX_CALLS_PER_HOUR` (default 5) an hour and once per order. The call opens with the script stored in Flagsmith's `ai_voice` variant. Without a Sarvam agent configured, `/api/call` returns `mode: "web"`: test the agent from the Sarvam dashboard instead. WhatsApp delivery is not built (no WhatsApp Business provider); a real WhatsApp-arm order is recorded as a failed nudge.
+- Still to come: the server-side trust checks (`/api/trust`). The Trust Panel still computes from the console state.
 
 ## Run it
 
@@ -69,7 +70,11 @@ Environment variables (see `BACKEND.md`; never commit them):
 | `FLAGSMITH_ENVIRONMENT_KEY` | Client-side environment key: events API, and identifies the environment |
 | `FLAGSMITH_SERVER_KEY` | Server-side environment key (`ser.…`): flag assignment per identity |
 | `FLAGSMITH_ADMIN_TOKEN` | Organisation API key: experiments, results, writing flags |
-| `SARVAM_API_KEY` | Sarvam AI voice agents (not used yet) |
+| `SARVAM_API_KEY` | Sarvam Voice Agents workspace API key |
+| `SARVAM_ORG_ID`, `SARVAM_WORKSPACE_ID` | Your Sarvam org and workspace |
+| `SARVAM_APP_ID`, `SARVAM_APP_VERSION` | The PrepaidPilot voice agent and its committed version |
+| `SARVAM_CONNECTION_ID`, `SARVAM_AGENT_PHONE` | The telephony connection and the number the agent calls from |
+| `SARVAM_MAX_CALLS_PER_HOUR` | Optional cap on real calls, default 5 |
 | `NEXT_PUBLIC_SITE_URL` | Public URL, used for the Open Graph image |
 
 **Open or locked controls** are a Flagsmith flag, `demo_controls_open`. On: every visitor can stream orders, deploy the policy and use the kill switch, no passcode (it spends the Flagsmith quota, and anyone can press the kill switch). Off: `DEMO_PASSCODE` is required. Flip it in Flagsmith, no redeploy; the server re-reads it every 15 seconds and treats an unreadable flag as off.
@@ -85,13 +90,14 @@ npm run build
 
 | Route | Does |
 |---|---|
-| `POST /api/orders` | A COD order: hash the phone, Flagsmith assigns the arm, exposure logged first, fail open to control |
+| `POST /api/orders` | A COD order: hash the phone, Flagsmith assigns the arm, exposure logged first, fail open to control. A real order (`simulated: false`) needs the passcode, since it can place a call |
 | `POST /api/events` | `order_converted`, `order_cancelled`, `intervention_cost_inr`, `net_saved_inr`; rejected without a prior exposure |
 | `POST /api/simulate` | `{ orders, seed?, outage? }` seeded simulated orders through the same pipeline |
 | `GET /api/results` | Per-arm results from Flagsmith (`source: "flagsmith"`) or local counts (`"local"`) |
 | `GET /api/policy` | The generated cart-value policy |
 | `GET/POST /api/rollout` | Ladder state; `advance`, `deploy_policy`, `kill` (passcode) |
 | `GET /api/state` | Everything the console reads, in one call |
+| `POST /api/call` | `{ orderId, phone }` places the Sarvam AI call for a real `ai_voice` order (passcode); the phone must match the order. `mode: "outbound"` with an `attemptId`, or `mode: "web"` with the reason |
 
 Local state (orders, events, rollout) lives in `.data/store.json`, gitignored. It holds hashed identities only, never a phone number.
 

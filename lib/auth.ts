@@ -69,6 +69,20 @@ export async function canDrive(): Promise<boolean> {
 /** For route handlers that change the flag (rollout, kill switch): is this request unlocked? */
 export async function isUnlocked(): Promise<boolean> {
   if (await demoOpen()) return true;
+  return hasUnlockCookie();
+}
+
+/**
+ * May this request contact a real shopper (a Sarvam call to a real phone)? Only with the passcode,
+ * or on a local dev server with none set. The open-demo flag does not count: it would let anyone
+ * on the internet place calls.
+ */
+export async function canCall(): Promise<boolean> {
+  if (!passcodeConfigured()) return process.env.NODE_ENV !== "production";
+  return hasUnlockCookie();
+}
+
+async function hasUnlockCookie(): Promise<boolean> {
   if (!passcodeConfigured()) return false;
   const jar = await cookies();
   const v = jar.get(UNLOCK_COOKIE)?.value;

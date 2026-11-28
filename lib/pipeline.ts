@@ -3,16 +3,21 @@ import { armForCart } from "./policy";
 import {
   FlagsmithError,
   assign,
+  parseConfig,
   exposureEvent,
   metricEvent,
   sendEvents,
   type ArmConfig,
   type FlagsmithEvent,
 } from "./flagsmith";
+import { variantValue } from "./flagsmith-admin";
 import { identityOf, identityPrefix, isE164 } from "./identity";
+import { ensureRollout } from "./rollout-sync";
+import { SARVAM_DASHBOARD_URL, SarvamError, missingSarvamConfig, placeCall } from "./sarvam";
 import {
   METRIC_EVENTS,
   addEvent,
+  allOrders,
   getOrder,
   getRollout,
   hasOutcome,
@@ -101,6 +106,7 @@ export async function processOrder(
   };
 
   // Kill switch: control for everyone, at once, without waiting on Flagsmith.
+  await ensureRollout();
   if (getRollout().stage === 0) {
     putOrder(base);
     return { ok: true, status: 200, body: toResponse(base) };
@@ -142,19 +148,131 @@ export async function processOrder(
 
   const order: OrderRecord = { ...base, arm, exposedAt, experimentId: a.experimentId, viaPolicy };
   putOrder(order);
-  order.nudge = await runNudge(order, a.config);
+  order.nudge = await runNudge(order, input.phone);
   putOrder(order);
   return { ok: true, status: 200, body: toResponse(order) };
 }
 
-/** Send the arm's nudge. Simulated orders never contact a real shopper. */
-async function runNudge(order: OrderRecord, config: ArmConfig | null): Promise<OrderRecord["nudge"]> {
+/**
+ * Send the arm's nudge. Simulated orders never contact a real shopper. A failed nudge still counts in
+ * its arm (intent to treat).
+ */
+async function runNudge(order: OrderRecord, phone: string): Promise<OrderRecord["nudge"]> {
   if (order.arm === "control") return "none";
   if (order.simulated) return "simulated";
-  if (!config) return "failed";
-  // Real delivery (WhatsApp pay link, Sarvam call) is wired in step 6. Until then a real order is
-  // logged as a failed nudge, which under intent to treat still counts in its arm.
+  if (order.arm === "ai_voice") {
+    const r = await callOrder(order, phone);
+    return r.ok && r.body.placed ? "sent" : "failed";
+  }
+  // WhatsApp delivery needs a WhatsApp Business provider, which this build does not have.
   return "failed";
+}
+
+// ---------- AI call (Sarvam) ----------
+
+export type CallResponse = {
+  orderId: string;
+  identity: string;
+  arm: "ai_voice";
+  /** "outbound": Sarvam is dialling the shopper. "web": not placed; test the agent from the Sarvam dashboard. */
+  mode: "outbound" | "web";
+  placed: boolean;
+  attemptId: string | null;
+  reason: string | null;
+  dashboardUrl: string | null;
+  /** What the agent says first, read from the ai_voice variant in Flagsmith. */
+  script: string;
+  offerInr: number;
+  language: string;
+  scriptSource: "flagsmith";
+  simulated: false;
+};
+
+const MAX_CALLS_PER_HOUR = Number(process.env.SARVAM_MAX_CALLS_PER_HOUR) || 5;
+
+/**
+ * Place the Sarvam call for a real ai_voice order. The caller has already checked that the phone
+ * belongs to the order. The phone is used for the call and never stored or logged.
+ */
+export async function callOrder(order: OrderRecord, phone: string): Promise<Result<CallResponse>> {
+  if (order.simulated) return fail(409, "Simulated orders never contact a real shopper.");
+  if (order.arm !== "ai_voice") return fail(409, `This order is in the ${order.arm} arm. Only ai_voice orders get a call.`);
+
+  let raw: string | null;
+  try {
+    raw = await variantValue("ai_voice");
+  } catch (e) {
+    if (!(e instanceof FlagsmithError)) throw e;
+    return fail(502, "Could not read the call script from Flagsmith.");
+  }
+  const config: ArmConfig | null = parseConfig(raw);
+  if (!config?.script) return fail(502, "The ai_voice variant in Flagsmith has no script.");
+
+  const base = {
+    orderId: order.orderId,
+    identity: identityPrefix(order.identity),
+    arm: "ai_voice" as const,
+    script: config.script,
+    offerInr: config.offer_inr,
+    language: config.language,
+    scriptSource: "flagsmith" as const,
+    simulated: false as const,
+  };
+  const web = (reason: string): Result<CallResponse> => ({
+    ok: true,
+    status: 200,
+    body: { ...base, mode: "web", placed: false, attemptId: null, reason, dashboardUrl: SARVAM_DASHBOARD_URL },
+  });
+
+  if (order.call)
+    return {
+      ok: true,
+      status: 200,
+      body: { ...base, mode: "outbound", placed: true, attemptId: order.call.attemptId, reason: "Already called for this order.", dashboardUrl: null },
+    };
+
+  const missing = missingSarvamConfig();
+  if (missing.length) return web(`Outbound calling is not set up: ${missing.join(", ")} not configured.`);
+
+  const hourAgo = Date.now() - 3_600_000;
+  if (allOrders().filter((o) => o.call && o.call.at > hourAgo).length >= MAX_CALLS_PER_HOUR)
+    return fail(429, `Call limit reached (${MAX_CALLS_PER_HOUR} an hour). Try again later.`);
+
+  // One call per order, even if two requests arrive together.
+  if (dialling.has(order.orderId)) return fail(409, "A call for this order is already being placed.");
+  dialling.add(order.orderId);
+  try {
+    const attemptId = await placeCall(phone, { script: config.script, offerInr: config.offer_inr, language: config.language }, { orderId: order.orderId });
+    order.call = { attemptId, at: Date.now() };
+    order.nudge = "sent";
+    putOrder(order);
+    return { ok: true, status: 200, body: { ...base, mode: "outbound", placed: true, attemptId, reason: null, dashboardUrl: null } };
+  } catch (e) {
+    if (!(e instanceof SarvamError)) throw e;
+    return web(`The outbound call was not placed: ${e.message}.`);
+  } finally {
+    dialling.delete(order.orderId);
+  }
+}
+
+const dialling = ((globalThis as unknown as { __ppDialling?: Set<string> }).__ppDialling ??= new Set());
+
+export type CallInput = { orderId: string; phone: string };
+
+export function parseCall(raw: unknown): CallInput | string {
+  if (!raw || typeof raw !== "object") return "Send a JSON object.";
+  const b = raw as Record<string, unknown>;
+  if (typeof b.orderId !== "string" || !/^[\w-]{1,64}$/.test(b.orderId)) return "orderId must be 1-64 letters, digits, - or _.";
+  if (typeof b.phone !== "string" || !isE164(b.phone)) return "phone must be an E.164 number, like +919812345678.";
+  return { orderId: b.orderId, phone: b.phone };
+}
+
+/** POST /api/call: (re)place the call for one order. The phone must hash to the order's identity. */
+export async function processCall(input: CallInput): Promise<Result<CallResponse>> {
+  const order = getOrder(input.orderId);
+  if (!order) return fail(404, "Unknown orderId.");
+  if (identityOf(input.phone) !== order.identity) return fail(403, "That phone number does not match the order.");
+  return callOrder(order, input.phone);
 }
 
 // ---------- events ----------

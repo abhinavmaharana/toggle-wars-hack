@@ -24,6 +24,8 @@ export type OrderRecord = {
   nudge: "none" | "sent" | "failed" | "simulated";
   createdAt: number;
   simulated: boolean;
+  /** A real Sarvam call placed for this order (ai_voice, not simulated). No phone number is kept. */
+  call?: { attemptId: string; at: number };
   /** Simulator only, for the order feed: outcome of an order outside the experiment (policy live). Not a metric. */
   feedConverted?: boolean;
 };
@@ -55,7 +57,8 @@ export type RolloutState = {
 
 type Data = { orders: Record<string, OrderRecord>; events: EventRecord[]; sim?: SimCursor; rollout?: RolloutState };
 
-const FILE = path.join(process.cwd(), ".data", "store.json");
+// PP_STORE_FILE lets a second local server (tests) keep its own store.
+const FILE = process.env.PP_STORE_FILE || path.join(process.cwd(), ".data", "store.json");
 
 // One store per server process, shared across route modules and hot reloads.
 const g = globalThis as unknown as { __ppStore?: Data; __ppSaveTimer?: NodeJS.Timeout; __ppOutcomes?: Set<string> };
@@ -66,7 +69,7 @@ function load(): Data {
   if (g.__ppStore) return g.__ppStore;
   let data: Data = { orders: {}, events: [] };
   try {
-    data = JSON.parse(fs.readFileSync(FILE, "utf8")) as Data;
+    data = JSON.parse(fs.readFileSync(/*turbopackIgnore: true*/ FILE, "utf8")) as Data;
   } catch {
     // No file yet, or unreadable: start empty.
   }
@@ -79,8 +82,8 @@ function scheduleSave() {
   g.__ppSaveTimer = setTimeout(() => {
     g.__ppSaveTimer = undefined;
     try {
-      fs.mkdirSync(path.dirname(FILE), { recursive: true });
-      fs.writeFileSync(FILE, JSON.stringify(load()));
+      fs.mkdirSync(/*turbopackIgnore: true*/ path.dirname(FILE), { recursive: true });
+      fs.writeFileSync(/*turbopackIgnore: true*/ FILE, JSON.stringify(load()));
     } catch {
       // Read-only filesystem (some hosts): keep running in memory.
     }
@@ -131,6 +134,11 @@ export function setSimCursor(c: SimCursor) {
 
 export function getRollout(): RolloutState {
   return load().rollout ?? { stage: 3, threshold: null, updatedAt: 0 };
+}
+
+/** False on a fresh server (new deploy, wiped disk) that has never saved a rollout. */
+export function hasRollout(): boolean {
+  return load().rollout !== undefined;
 }
 
 export function setRollout(r: RolloutState) {

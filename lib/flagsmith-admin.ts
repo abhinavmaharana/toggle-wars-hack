@@ -194,6 +194,31 @@ export async function requestRefresh(id: number): Promise<number | null> {
   return r.retryAfter ?? 120;
 }
 
+// ---------- variant config ----------
+
+const vc = globalThis as unknown as { __ppVariants?: { at: number; byKey: Record<string, string> } };
+const VARIANTS_MS = 60_000;
+
+/**
+ * The JSON value stored in Flagsmith for one cod_intervention variant (offer, language, script).
+ * Read from the flag itself, so an order switched to the AI call by the policy still gets the
+ * AI-call script even though its experiment variant was WhatsApp.
+ */
+export async function variantValue(key: string): Promise<string | null> {
+  const c = vc.__ppVariants;
+  if (c && Date.now() - c.at < VARIANTS_MS) return c.byKey[key] ?? null;
+  const { projectId, features } = await ids();
+  const list = await ok<{ results: { key: string | null; string_value: string | null }[] } | { key: string | null; string_value: string | null }[]>(
+    "GET",
+    `projects/${projectId}/features/${features[FLAG_EXPERIMENT].id}/mv-options/`,
+  );
+  const rows = Array.isArray(list) ? list : list.results;
+  const byKey: Record<string, string> = {};
+  for (const r of rows) if (r.key && r.string_value) byKey[r.key] = r.string_value;
+  vc.__ppVariants = { at: Date.now(), byKey };
+  return byKey[key] ?? null;
+}
+
 // ---------- flag values ----------
 
 type FlagChange = { enabled: boolean; value: string; split?: { whatsapp: number; ai_voice: number } };

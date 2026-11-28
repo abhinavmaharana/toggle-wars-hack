@@ -55,7 +55,7 @@ type EdgeFlag = {
 
 const isArm = (v: unknown): v is Arm => typeof v === "string" && (ARM_KEYS as readonly string[]).includes(v);
 
-function parseConfig(v: unknown): ArmConfig | null {
+export function parseConfig(v: unknown): ArmConfig | null {
   if (typeof v !== "string") return null;
   try {
     const c = JSON.parse(v) as ArmConfig;

@@ -3,6 +3,7 @@ import { FLAG_EXPERIMENT, FlagsmithError, clearAssignments } from "./flagsmith";
 import { completeExperiment, restartExperiment, runningExperiment, setPolicyThreshold, setTreatedShare } from "./flagsmith-admin";
 import { computePolicy } from "./policy";
 import { resetReadout } from "./results";
+import { ensureRollout } from "./rollout-sync";
 import { serverSimState } from "./server-state";
 import { getRollout, setRollout } from "./store";
 
@@ -41,6 +42,7 @@ export class RolloutError extends Error {
 }
 
 export async function getRolloutView(): Promise<RolloutView> {
+  await ensureRollout();
   const r = getRollout();
   let exp = null;
   try {
@@ -66,6 +68,7 @@ function save(stage: number, threshold: number | null, experimentId?: number | n
 }
 
 export async function advance(): Promise<RolloutView> {
+  await ensureRollout();
   const { stage } = getRollout();
   if (await runningExperiment())
     throw new RolloutError("The experiment is running, so the flag is locked. Deploy the policy once it is ready, or use the kill switch.", 409);
@@ -84,6 +87,7 @@ export async function advance(): Promise<RolloutView> {
 }
 
 export async function deployPolicy(): Promise<RolloutView & { thresholdInr: number }> {
+  await ensureRollout();
   const policy = computePolicy(serverSimState());
   if (!policy.ready || policy.threshold === null)
     throw new RolloutError("Not enough orders to generate a policy yet: it needs at least 150 orders in each of the WhatsApp and AI call arms.", 409);
