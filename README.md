@@ -1,36 +1,80 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# PrepaidPilot
 
-## Getting Started
+**Find the cart value where an AI call pays for itself, and ship it as a Flagsmith flag.**
 
-First, run the development server:
+> The flag decides, the experiment proves, the rollout ships.
+
+Built for the WeMakeDevs x Flagsmith "Toggle Wars" hackathon, Track 01 (Test Something Real).
+
+## The idea
+
+AI voice calls that convert Cash on Delivery (COD) orders to prepaid are not new; several vendors sell them. What brands lack is a way to know **when a call is worth its cost**. A call costs about ₹5.50. A WhatsApp message costs about ₹0.12. On a small cart the call can convert more and still lose money.
+
+PrepaidPilot runs a Flagsmith experiment and turns the result into a rule:
+
+1. **The flag decides.** Multivariate flag `cod_intervention` splits shoppers across `control` (34%), `whatsapp` (33%) and `ai_voice` (33%). Identity is a hash of the phone number, so a shopper always gets the same arm. Cart value travels with every order as the trait `cart_value_inr`.
+2. **The experiment proves.** The metric is `net_saved_inr`: the returned-order cost avoided minus the nudge cost. The console shows the gain over control with its 95% range and the chance to beat control.
+3. **The policy is generated.** Net saved is fitted against cart value for each arm. Where the AI line overtakes the WhatsApp line is the threshold: *AI voice call for carts of ₹1,050 and above, WhatsApp below.*
+4. **The rollout ships.** The threshold is written to a second flag, `prepaid_policy_threshold`, which production reads per order. No redeploy, a 5% holdout stays on control, and a kill switch sends everyone back to control and clears the threshold.
+
+A **Trust Panel** runs four checks before you believe a result: arm sizes match the split (chi-squared), the same shopper always gets the same arm, exposure is logged before the sale, and cancellations stay under the guardrail.
+
+## Pages
+
+| Route | What it shows |
+|---|---|
+| `/` | The idea, the policy chart and the rollout |
+| `/live` | Live experiment console: policy, strategy comparison, lift ranges, rollout ladder, outage drill |
+| `/shopper` | What the shopper sees; pick a cart value and the policy picks the nudge |
+| `/trust` | The four trust checks, with buttons to break each one on purpose |
+
+A **Demo tour** button in the nav walks through the whole story.
+
+## Honest about what is real
+
+- **All traffic is simulated** and labelled so. The frontend runs on a seeded in-browser simulator (`lib/sim.ts`, seed 1).
+- Costs and savings are **estimates**: ₹250 per returned COD order, ₹0.12 per WhatsApp message, ₹5.50 per AI call. The assumption that the call converts better on larger carts is a simulation choice, not a measured result.
+- The monthly figure assumes 10,000 COD orders a month.
+- **Flagsmith is not connected yet.** The server pipeline (assignment, events, results, rollout, Sarvam Hindi call) is specified in [`BACKEND.md`](BACKEND.md). The policy maths in `lib/policy.ts` is the reference the backend must reuse.
+
+## Run it
 
 ```bash
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open <http://localhost:3000>.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Environment variables (see `BACKEND.md`; never commit them):
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+| Variable | Purpose |
+|---|---|
+| `DEMO_PASSCODE` | Unlocks **Deploy policy** and **Kill switch** on a public deploy. Unset means read-only |
+| `FLAGSMITH_ENVIRONMENT_KEY` | Client environment key (backend work) |
+| `FLAGSMITH_SERVER_KEY` | Server key (backend work) |
+| `FLAGSMITH_ADMIN_TOKEN` | Admin API token to write flags (backend work) |
+| `SARVAM_API_KEY` | Sarvam AI voice agents (backend work) |
+| `NEXT_PUBLIC_SITE_URL` | Public URL, used for the Open Graph image |
 
-## Learn More
+Put them in `.env.local`, which is gitignored.
 
-To learn more about Next.js, take a look at the following resources:
+```bash
+npm run lint
+npm run build
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Stack
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Next.js 16 (App Router, Cache Components), React 19, TypeScript, Tailwind 4, Flagsmith (planned backend).
 
-## Deploy on Vercel
+## Layout
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+```
+app/            pages, Open Graph image, icon, passcode API
+components/     shell, tour, policy chart, sim provider
+lib/sim.ts      seeded simulator and statistics
+lib/policy.ts   policy generator (threshold, strategy comparison)
+lib/trust.ts    the four trust checks
+BACKEND.md      brief for the backend build
+```

@@ -4,7 +4,9 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useTween } from "@/components/useTween";
 import { STEPS, STEP_TAGS, useSim } from "@/components/SimProvider";
-import { ARMS, addOrders, inr, initialState, leader, lift, rate } from "@/lib/sim";
+import { PolicyChart } from "@/components/PolicyChart";
+import { computePolicy } from "@/lib/policy";
+import { ARMS, FLAG_EXPERIMENT, FLAG_POLICY, MONTHLY_ORDERS, SEED, addOrders, inr, inr2, initialState, rate } from "@/lib/sim";
 
 function useReveal() {
   const ref = useRef<HTMLDivElement>(null);
@@ -36,67 +38,19 @@ function Rise({ className = "", children, style }: { className?: string; childre
   );
 }
 
-const CHART_COLORS = ["#b9b6ae", "#ff7a2f", "#4f46ff"] as const;
-const CHART_LABELS = ["Control", "WhatsApp", "AI call"] as const;
-
-/** Prepaid conversion per arm as simulated orders accumulate. Drawn from the simulator, not hand-drawn. */
-function ConversionChart() {
-  const [sim] = useState(() => initialState());
-  const n = sim.hist[0].length;
-  const x = (i: number) => 40 + (i / Math.max(1, n - 1)) * 740;
-  const y = (v: number) => 210 - Math.min(1, v / 0.3) * 180;
-  const last = [0, 1, 2].map((a) => sim.hist[a][n - 1] ?? 0);
-  return (
-    <div className="chartw">
-      <svg viewBox="0 0 800 260" width="100%" role="img" aria-label="Prepaid conversion by arm as simulated orders grow">
-        <g stroke="#ece9e2">
-          {[30, 90, 150, 210].map((v) => (
-            <line key={v} x1="40" x2="780" y1={v} y2={v} />
-          ))}
-        </g>
-        <text x="4" y="34">30%</text>
-        <text x="4" y="94">20%</text>
-        <text x="4" y="154">10%</text>
-        <text x="12" y="214">0%</text>
-        <text x="40" y="244">0 orders</text>
-        <text x="690" y="244">{sim.total.toLocaleString("en-IN")} orders</text>
-        {[0, 1, 2].map((a) => (
-          <polyline
-            key={a}
-            className="line"
-            points={sim.hist[a].map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ")}
-            fill="none"
-            stroke={CHART_COLORS[a]}
-            strokeWidth={a === 2 ? 4 : 3}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        ))}
-        {[0, 1, 2].map((a) => (
-          <text key={a} x="640" y={y(last[a]) - 10} style={{ fill: a === 2 ? "#4f46ff" : a === 1 ? "#d9591a" : undefined }}>
-            {CHART_LABELS[a]} · {(last[a] * 100).toFixed(1)}%
-          </text>
-        ))}
-        <circle cx="780" cy={y(last[2])} r="6" fill="#4f46ff" />
-      </svg>
-    </div>
-  );
-}
-
 function HeroConsole() {
   const [sim, setSim] = useState(() => initialState());
   const win = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const t = setInterval(() => {
-      if (!document.hidden) setSim((s) => addOrders(s, 10));
+      if (!document.hidden) setSim((s) => addOrders(s, 30));
     }, 900);
     return () => clearInterval(t);
   }, []);
 
-  const lead = leader(sim);
-  const net = Math.max(0, lift(sim, lead).net);
-  const shown = useTween(net);
+  const policy = computePolicy(sim);
+  const shown = useTween(policy.ready ? policy.gainPer100 : 0);
 
   const tilt = (e: React.MouseEvent) => {
     if (!win.current || !matchMedia("(hover: hover)").matches || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
@@ -114,22 +68,22 @@ function HeroConsole() {
           <i />
           <i />
           <i />
-          &nbsp; cod_rescue_action <span>simulating…</span>
+          &nbsp; {FLAG_EXPERIMENT} <span>simulating…</span>
         </div>
         <div className="body">
           <div>
-            <div className="k">Net saved per 100 COD orders</div>
+            <div className="k">Net saved per 100 COD orders by the policy</div>
             <div className="big">
               {inr(shown)}
               <small> /100</small>
             </div>
             <div className="k">
-              {total} simulated orders · {ARMS[lead]} leading
+              {total.toLocaleString("en-IN")} simulated orders · {policy.threshold !== null ? `AI call above ${inr(policy.threshold)}` : "learning"}
             </div>
           </div>
           <div>
             {ARMS.map((n, i) => (
-              <div key={n} className={"arm" + (i === lead && sim.arms[i].n > 150 ? " l" : "")}>
+              <div key={n} className={"arm" + (i === 2 ? " l" : "")}>
                 <div className="t">
                   <span>{n}</span>
                   <b>{(rate(sim, i) * 100).toFixed(1)}%</b>
@@ -142,8 +96,8 @@ function HeroConsole() {
           </div>
         </div>
         <div className="foot">
-          <span>Simulated traffic · seed 42</span>
-          <span>Estimates: ₹113 saved per converted order, ₹1 WhatsApp, ₹4 call</span>
+          <span>Simulated traffic · seed {SEED}</span>
+          <span>Estimates: ₹250 per returned order, {inr2(0.12)} WhatsApp, {inr2(5.5)} call</span>
         </div>
       </div>
     </div>
@@ -152,6 +106,8 @@ function HeroConsole() {
 
 export default function Home() {
   const { stage, rollOut, kill, say } = useSim();
+  const [policySim] = useState(() => initialState());
+  const policy = computePolicy(policySim);
   const scrollTo = (id: string) => (e: React.MouseEvent) => {
     e.preventDefault();
     document.getElementById(id)?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
@@ -168,13 +124,13 @@ export default function Home() {
         <div className="w">
           <span className="pill">
             <b />
-            Built on Flagsmith experiments
+            Built on two Flagsmith flags
           </span>
           <h1>
-            Turn Cash on Delivery into <em>prepaid</em>, and prove it in rupees.
+            Find the cart value where an AI call <em>pays for itself</em>.
           </h1>
           <p className="sub">
-            COD orders come back about 37.5% of the time. We test a WhatsApp link and a Hindi AI call against doing nothing, then ship only what wins.
+            AI calls to rescue COD orders are not new. Knowing when they pay for themselves is. We test a WhatsApp message and an AI voice call against doing nothing, then generate the cart-value rule that earns the most.
           </p>
           <div className="cta">
             <Link className="btn p" href="/live">
@@ -191,9 +147,9 @@ export default function Home() {
       <section className="s" id="decides">
         <div className="w">
           <div className="eyebrow">01 · The flag decides</div>
-          <h2>One multivariate flag picks the nudge for every order.</h2>
+          <h2>One multivariate flag splits shoppers across three nudges.</h2>
           <p className="lede">
-            Each shopper is hashed to a sticky arm, so they always get the same one. The offer, the language and the script live in Flagsmith, not in code.
+            Each shopper is hashed to a sticky arm, so they always get the same one. Cart value travels with every order, so the result can be cut by basket size.
           </p>
           <div className="two">
             <Rise className="panel">
@@ -206,16 +162,16 @@ export default function Home() {
                 </svg>
                 <ul>
                   <li><i style={{ background: "#b9b6ae" }} />control 34%</li>
-                  <li><i style={{ background: "#ff7a2f" }} />whatsapp_link 33%</li>
-                  <li><i style={{ background: "#4f46ff" }} />ai_call 33%</li>
+                  <li><i style={{ background: "#ff7a2f" }} />whatsapp 33%</li>
+                  <li><i style={{ background: "#4f46ff" }} />ai_voice 33%</li>
                 </ul>
               </div>
               <pre>
-                <span className="k2">flag</span>: <span className="s2">&quot;cod_rescue_action&quot;</span>
+                <span className="k2">flag</span>: <span className="s2">&quot;cod_intervention&quot;</span>
                 {"\n"}
                 <span className="k2">identity</span>: <span className="s2">sha256(phone)</span>
                 {"\n"}
-                <span className="k2">ai_call</span>: {"{"}
+                <span className="k2">ai_voice</span>: {"{"}
                 {"\n  "}
                 <span className="k2">offer_inr</span>: <span className="n2">30</span>,{"\n  "}
                 <span className="k2">language</span>: <span className="s2">&quot;hi-IN&quot;</span>
@@ -237,14 +193,17 @@ export default function Home() {
       <section className="s" id="proves" style={{ background: "#fff", borderBlock: "1px solid var(--line)" }}>
         <div className="w">
           <div className="eyebrow">02 · The experiment proves</div>
-          <h2>Three metrics, read straight from Flagsmith.</h2>
+          <h2>Not one winner. A rule for every cart.</h2>
           <p className="lede">
-            Prepaid conversion is the goal. Cancellations are the guardrail. Net cost is the rupee number you can take to the board.
+            The metric is net_saved_inr: the returned-order cost avoided, minus what the nudge cost. An AI call costs {inr2(5.5)}, a WhatsApp message {inr2(0.12)}. On a small cart the call loses money even when it converts more.
           </p>
           <Rise className="panel" style={{ marginTop: 44 }}>
-            <ConversionChart />
+            <h3 className="pol2">
+              {policy.threshold !== null ? <>AI voice call for carts of <b>{inr(policy.threshold)}</b> and above. WhatsApp below.</> : "Generating the policy…"}
+            </h3>
+            <PolicyChart sim={policySim} />
             <p className="k" style={{ margin: "10px 0 0" }}>
-              Simulated orders, seed 42. Real values come from Flagsmith results once it is connected.
+              Simulated orders, seed {SEED}. Dots are observed averages, lines the fitted trend. Real values come from Flagsmith results once it is connected.
             </p>
           </Rise>
         </div>
@@ -253,7 +212,7 @@ export default function Home() {
       <section className="s" id="ships">
         <div className="w">
           <div className="eyebrow">03 · The rollout ships</div>
-          <h2>Roll out the winner. Keep a 5% holdout. Undo in one click.</h2>
+          <h2>Deploy the policy as a second flag. No redeploy. Undo in one click.</h2>
           <div className="two">
             <Rise className="panel">
               <div className="lad">
@@ -261,7 +220,7 @@ export default function Home() {
                   <button
                     key={s}
                     className={"st" + (i < stage ? " d" : "") + (i === stage ? " n" : "")}
-                    onClick={() => say(i === 3 ? "Experiment is running. The flag is locked." : i < stage ? "Already complete" : "Use Roll out winner")}
+                    onClick={() => say(i === 3 ? "Experiment is running. The flag is locked." : i < stage ? "Already complete" : "Use Deploy policy")}
                   >
                     <i />
                     {s}
@@ -270,13 +229,13 @@ export default function Home() {
                 ))}
               </div>
               <div className="ctl">
-                <button className="btn p" onClick={rollOut}>Roll out winner</button>
+                <button className="btn p" onClick={rollOut}>Deploy policy</button>
                 <button className="btn g" style={{ color: "var(--bad)" }} onClick={kill}>Kill switch</button>
               </div>
             </Rise>
             <Rise>
               <p className="lede">
-                Try it. The ladder moves one step at a time. The kill switch sets the flag back to <code>control</code> for everyone. While the experiment runs, the flag is locked.
+                The generated threshold is written to <code>{FLAG_POLICY}</code> and production reads it for every order. A 5% holdout stays on control. The kill switch sends everyone back to <code>control</code>.
               </p>
               <Link className="btn g" href="/live">
                 Try it on the live console
@@ -317,14 +276,14 @@ export default function Home() {
       <div className="w">
         <Rise className="final">
           <h2>The flag decides. The experiment proves. The rollout ships.</h2>
-          <p>Pricing model is a proposal: pay a share of rupees the experiment proves you saved. Details to be confirmed.</p>
+          <p>Pricing model is a proposal: pay a share of the rupees the experiment proves you saved. Details to be confirmed. At {MONTHLY_ORDERS.toLocaleString("en-IN")} COD orders a month the simulated policy saves about ₹{(policy.gainMonthly / 100000).toFixed(1)} lakh, an estimate.</p>
           <Link className="btn w2" href="/live">
             Open the live console
           </Link>
         </Rise>
       </div>
       <footer>
-        <div className="w">PrepaidPilot · Simulated data throughout · Market figures are estimates (ClickPost FY2026)</div>
+        <div className="w">PrepaidPilot · Simulated data throughout · Costs and savings are estimates</div>
       </footer>
     </div>
   );

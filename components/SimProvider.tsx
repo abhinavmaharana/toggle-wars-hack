@@ -1,16 +1,19 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { addOrders, addOutageOrders, initialState, type SimState } from "@/lib/sim";
+import { computePolicy } from "@/lib/policy";
+import { FLAG_POLICY, addOrders, addOutageOrders, initialState, inr, type SimState } from "@/lib/sim";
 import type { CheckId } from "@/lib/trust";
 
-export const STEPS = ["Dark launch", "Allowlist", "Canary 5%", "Experiment", "Winner 95% + 5% holdout"] as const;
+export const STEPS = ["Dark launch", "Allowlist", "Canary 5%", "Experiment", "Policy live + 5% holdout"] as const;
 export const STEP_TAGS = ["internal", "team", "5% live", "34/33/33", "95/5"] as const;
 
 type Ctx = {
   sim: SimState;
   running: boolean;
   stage: number;
+  /** Value of the deployed prepaid_policy_threshold flag, or null when no policy is live. */
+  deployed: number | null;
   toggleRun: () => void;
   /** Start the order stream once per visit, so Live opens with motion. */
   autoStart: () => void;
@@ -44,6 +47,7 @@ export function SimProvider({ children }: { children: React.ReactNode }) {
   const [sim, setSim] = useState<SimState>(() => initialState());
   const [running, setRunning] = useState(false);
   const [stage, setStage] = useState(3);
+  const [deployed, setDeployed] = useState<number | null>(null);
   const [broken, setBroken] = useState<ReadonlySet<CheckId>>(new Set());
   const [outage, setOutage] = useState(false);
   const [unlocked, setUnlocked] = useState(false);
@@ -60,7 +64,7 @@ export function SimProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!running) return;
-    const t = setInterval(() => setSim((s) => (outage ? addOutageOrders(s, 3) : addOrders(s, 8))), 800);
+    const t = setInterval(() => setSim((s) => (outage ? addOutageOrders(s, 4) : addOrders(s, 30))), 800);
     return () => clearInterval(t);
   }, [running, outage]);
 
@@ -77,6 +81,7 @@ export function SimProvider({ children }: { children: React.ReactNode }) {
       sim,
       running,
       stage,
+      deployed,
       broken,
       outage,
       toggleOutage: () => setOutage((o) => !o),
@@ -104,16 +109,20 @@ export function SimProvider({ children }: { children: React.ReactNode }) {
       fixAll: () => setBroken(new Set()),
       rollOut: () => {
         if (!unlocked) return setDialogOpen(true);
+        const t = computePolicy(sim).threshold;
+        if (t === null) return say("Not enough orders to generate a policy yet");
         setStage(4);
-        say("Winner live for 95%. Holdout stays on control.");
+        setDeployed(t);
+        say(`${FLAG_POLICY} set to ${inr(t)}. No redeploy.`);
       },
       kill: () => {
         if (!unlocked) return setDialogOpen(true);
         setStage(0);
-        say("Kill switch: flag set back to control");
+        setDeployed(null);
+        say("Kill switch: every order back to control");
       },
     }),
-    [sim, running, stage, broken, outage, unlocked, dialogOpen, toast, say],
+    [sim, running, stage, deployed, broken, outage, unlocked, dialogOpen, toast, say],
   );
 
   return <SimContext.Provider value={value}>{children}</SimContext.Provider>;

@@ -1,6 +1,6 @@
 import { ImageResponse } from "next/og";
 
-export const alt = "PrepaidPilot: turn Cash on Delivery into prepaid and prove it in rupees";
+export const alt = "PrepaidPilot: find the cart value where an AI call pays for itself";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
@@ -25,10 +25,10 @@ export default function Image() {
         </div>
         <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
           <div style={{ fontSize: 84, fontWeight: 800, lineHeight: 1.05, letterSpacing: -3 }}>
-            Turn Cash on Delivery into prepaid.
+            Which COD nudge pays for itself?
           </div>
           <div style={{ fontSize: 84, fontWeight: 800, lineHeight: 1.05, letterSpacing: -3, color: "#ff3d7f" }}>
-            Prove it in rupees.
+            Ship the policy as a flag.
           </div>
         </div>
         <div style={{ display: "flex", justifyContent: "space-between", fontSize: 28, color: "#59607a" }}>

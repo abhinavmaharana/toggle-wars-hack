@@ -4,8 +4,10 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { useTween } from "@/components/useTween";
 import { STEPS, STEP_TAGS, useSim } from "@/components/SimProvider";
+import { PolicyChart } from "@/components/PolicyChart";
+import { computePolicy } from "@/lib/policy";
 import { computeTrust } from "@/lib/trust";
-import { ARMS, COLORS, inr, leader, lift, rate } from "@/lib/sim";
+import { ARMS, COLORS, FLAG_EXPERIMENT, FLAG_POLICY, MONTHLY_ORDERS, inr, inr2, leader, lift, netPerOrder } from "@/lib/sim";
 
 function Lock() {
   return (
@@ -28,10 +30,10 @@ function Spark({ data, color }: { data: number[]; color: string }) {
 }
 
 const MIN = -10;
-const MAX = 30;
+const MAX = 45;
 const clamp = (v: number) => Math.max(0, Math.min(100, v));
-const pos = (x: number) => clamp(((x * 100 - MIN) / (MAX - MIN)) * 100);
-const fmt = (x: number) => (x >= 0 ? "+" : "") + (x * 100).toFixed(1);
+const pos = (x: number) => clamp(((x - MIN) / (MAX - MIN)) * 100);
+const fmt = (x: number) => (x >= 0 ? "+" : "−") + "₹" + Math.abs(x).toFixed(1);
 
 function LiftRow({ arm }: { arm: 1 | 2 }) {
   const { sim } = useSim();
@@ -48,6 +50,7 @@ function LiftRow({ arm }: { arm: 1 | 2 }) {
   const z = pos(0);
   const l = pos(s.lo);
   const r = pos(s.hi);
+  const chance = Math.round(s.win * 100);
   return (
     <div className="cr">
       <div className="ch">
@@ -55,12 +58,12 @@ function LiftRow({ arm }: { arm: 1 | 2 }) {
         <span className={"tg " + tone}>{tag}</span>
       </div>
       <div className="cn">
-        <span style={{ color: col }}>{fmt(s.d)}</span> <small>points more shoppers pay upfront</small>
+        <span style={{ color: col }}>{fmt(s.netD)}</span> <small>net saved per order vs control</small>
       </div>
       <div className="zn" style={{ background: `linear-gradient(90deg,var(--badbg) 0 ${z}%,var(--okbg) ${z}% 100%)` }}>
         <div className="zero" style={{ left: `${z}%` }} />
         <div className="r" style={{ left: `${l}%`, width: `${Math.max(1.5, r - l)}%`, background: col }} />
-        <div className="dot" style={{ left: `${pos(s.d)}%` }} />
+        <div className="dot" style={{ left: `${pos(s.netD)}%` }} />
       </div>
       <div className="ax">
         <span>worse</span>
@@ -68,31 +71,41 @@ function LiftRow({ arm }: { arm: 1 | 2 }) {
         <span>better</span>
       </div>
       <div className="why">
-        Likely between <b>{fmt(s.lo)}</b> and <b>{fmt(s.hi)}</b> points. {why}
+        {chance}% chance to beat control. Likely between <b>{fmt(s.lo)}</b> and <b>{fmt(s.hi)}</b> per order. {why}
       </div>
     </div>
   );
 }
 
 export default function LivePage() {
-  const { sim, running, stage, toggleRun, autoStart, reset, rollOut, kill, say, unlocked, openDialog, broken, outage, toggleOutage } = useSim();
+  const { sim, running, stage, deployed, toggleRun, autoStart, reset, rollOut, kill, say, unlocked, openDialog, broken, outage, toggleOutage } = useSim();
   const trust = useMemo(() => computeTrust(sim, broken), [sim, broken]);
+  const policy = useMemo(() => computePolicy(sim), [sim]);
   const [sel, setSel] = useState(2);
   useEffect(() => {
     autoStart();
   }, [autoStart]);
   const lead = leader(sim);
-  const net = Math.max(0, lift(sim, lead).net);
-  const shown = useTween(net);
+  const shown = useTween(policy.ready ? policy.gainPer100 : 0);
   const total = sim.arms[0].n + sim.arms[1].n + sim.arms[2].n;
+  const t = deployed ?? policy.threshold;
+  const per = policy.perOrder;
+  const rows: [string, number | null, string][] = [
+    ["Control, no nudge", per ? per.control : null, ""],
+    ["Always WhatsApp", per ? per.whatsapp : null, "o"],
+    ["Always AI voice call", per ? per.ai : null, "i"],
+    ["Generated policy", per ? per.policy : null, "p"],
+  ];
+  const top = per ? Math.max(per.control, per.whatsapp, per.ai, per.policy, 1) : 1;
+  const lakh = (policy.gainMonthly / 100000).toFixed(1);
 
   return (
     <main className="w app" id="main">
       <section className="view">
         <div className="top">
           <div>
-            <div className="eyebrow">Flag · cod_rescue_action</div>
-            <h1>Which nudge saves the most money?</h1>
+            <div className="eyebrow">Flags · {FLAG_EXPERIMENT} + {FLAG_POLICY}</div>
+            <h1>Which nudge pays for itself, at every cart value?</h1>
           </div>
           <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
             <button className={"lockchip" + (unlocked ? " open" : "")} onClick={unlocked ? undefined : openDialog} disabled={unlocked}>
@@ -124,15 +137,15 @@ export default function LivePage() {
 
         <div className="hero">
           <div>
-            <div className="k">Net saved per 100 COD orders</div>
+            <div className="k">Net saved per 100 COD orders, policy vs doing nothing</div>
             <div className="big">
-              {inr(shown)}
+              {policy.ready ? inr(shown) : "…"}
               <small> / 100</small>
             </div>
             <div className="k">
-              {total} simulated orders · {ARMS[lead]} leading
+              {total.toLocaleString("en-IN")} simulated orders · at {MONTHLY_ORDERS.toLocaleString("en-IN")} COD orders a month that is about {policy.ready ? `₹${lakh} lakh` : "…"} a month
             </div>
-            <div className="src">Data source: simulator. Flagsmith not connected yet.</div>
+            <div className="src">Data source: simulator. Flagsmith not connected yet. Monthly figure is an estimate.</div>
             <div className="chips">
               <Link className={"trustchip " + (trust.verdict === "do_not_trust" ? "bad" : "ok")} href="/trust">
                 <span aria-hidden="true">{trust.verdict === "do_not_trust" ? "!" : "✓"}</span>
@@ -148,6 +161,57 @@ export default function LivePage() {
           </div>
         </div>
 
+        <div className="card policy">
+          <div className="k">The policy · generated from the experiment</div>
+          <h2 className="pol">
+            {!policy.ready || t === null
+              ? "Collecting orders to find the threshold…"
+              : policy.mode === "all_ai"
+                ? "AI voice call at every cart value."
+                : policy.mode === "all_whatsapp"
+                  ? "WhatsApp message at every cart value."
+                  : (
+                    <>
+                      AI voice call for carts of <b>{inr(t)}</b> and above. WhatsApp below.
+                    </>
+                  )}
+          </h2>
+          <p className="polsub">
+            An AI call costs {inr2(5.5)} and a WhatsApp message {inr2(0.12)}. The call converts more as the cart grows, so it only pays for itself above a threshold. Dots are what we observed, lines are the fitted trend.
+          </p>
+          <div className="polgrid">
+            <div>
+              <PolicyChart sim={sim} deployed={deployed} />
+              <div className="legend">
+                <span><i style={{ background: COLORS[1] }} />WhatsApp message</span>
+                <span><i style={{ background: COLORS[2] }} />AI voice call</span>
+                <span className="mut">Net saved per order, by cart value</span>
+              </div>
+            </div>
+            <div>
+              <div className="k">Net saved per 100 orders, by strategy</div>
+              <div className="strat">
+                {rows.map(([name, v, cls]) => (
+                  <div key={name} className={"sr " + cls}>
+                    <div className="sn">
+                      <span>{name}</span>
+                      <b>{v === null ? "…" : inr(v * 100)}</b>
+                    </div>
+                    <div className="tr">
+                      <i style={{ width: `${v === null ? 0 : Math.max(2, (v / top) * 100)}%` }} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <p className="k" style={{ marginTop: 12 }}>
+                {policy.ready
+                  ? `The policy beats the better single nudge by ${inr(policy.overBestSingle100)} per 100 orders, from ${policy.orders.toLocaleString("en-IN")} orders. The threshold settles as more orders arrive.`
+                  : "Needs a few hundred orders in each arm."}
+              </p>
+            </div>
+          </div>
+        </div>
+
         <div className="arms">
           {ARMS.map((n, i) => {
             const s = lift(sim, i);
@@ -157,13 +221,13 @@ export default function LivePage() {
                 className={"card arm" + (sel === i ? " sel" : "") + (i === lead && sim.arms[i].n > 150 && stage > 0 ? " lead" : "")}
                 onClick={() => setSel(i)}
               >
-                <span className="badge">Leading</span>
+                <span className="badge">Best single</span>
                 <div className="k">{n}</div>
-                <div className="n">{(rate(sim, i) * 100).toFixed(1)}%</div>
+                <div className="n">{inr2(netPerOrder(sim, i))}</div>
                 <div className="s">
                   {i
-                    ? `${s.d >= 0 ? "+" : ""}${(s.d * 100).toFixed(1)} pts · ${Math.round(s.win * 100)}% to win`
-                    : `Baseline · ${sim.arms[0].n} orders`}
+                    ? `${s.netD >= 0 ? "+" : "−"}${inr2(Math.abs(s.netD))} vs control · ${Math.round(s.win * 100)}% to win`
+                    : `net saved per order · ${sim.arms[0].n.toLocaleString("en-IN")} orders`}
                 </div>
                 <Spark data={sim.hist[i]} color={COLORS[i]} />
               </button>
@@ -175,7 +239,7 @@ export default function LivePage() {
           <div className="card">
             <div className="k">Is it really better than doing nothing?</div>
             <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--mut)" }}>
-              Each bar is the likely range of the true improvement over control, in percentage points of orders that go prepaid.
+              Metric: net_saved_inr per order. Each bar is the likely range of the true gain over control, in rupees.
             </p>
             <div className="ci">
               <LiftRow arm={1} />
@@ -189,7 +253,7 @@ export default function LivePage() {
                 <button
                   key={s}
                   className={"st" + (i < stage ? " d" : "") + (i === stage ? " n" : "")}
-                  onClick={() => say(i === 3 ? "Experiment running. Flag is locked." : i < stage ? "Already complete" : "Use Roll out winner")}
+                  onClick={() => say(i === 3 ? "Experiment running. Flag is locked." : i < stage ? "Already complete" : "Use Deploy policy")}
                 >
                   <i />
                   {s}
@@ -197,9 +261,19 @@ export default function LivePage() {
                 </button>
               ))}
             </div>
+            <div className="flags" aria-label="Flag state">
+              <div>
+                <code>{FLAG_EXPERIMENT}</code>
+                <span>{stage === 0 ? "control for everyone" : stage === 4 ? "5% holdout on control" : "34 / 33 / 33"}</span>
+              </div>
+              <div>
+                <code>{FLAG_POLICY}</code>
+                <span className={deployed !== null ? "set" : ""}>{deployed !== null ? `= ${deployed}` : "not set"}</span>
+              </div>
+            </div>
             <div className="ctl">
               <button className={"btn p" + (unlocked ? "" : " locked")} onClick={rollOut} aria-disabled={!unlocked}>
-                {!unlocked && <Lock />}Roll out winner
+                {!unlocked && <Lock />}Deploy policy
               </button>
               <button className={"btn d" + (unlocked ? "" : " locked")} onClick={kill} aria-disabled={!unlocked}>
                 {!unlocked && <Lock />}Kill switch
@@ -213,14 +287,14 @@ export default function LivePage() {
           <div className="feed">
             {sim.feed.map((e) => (
               <div className="ev" key={e.id}>
-                <b>#{e.id}</b>COD · {e.failOpen ? "Control, failed open" : ARMS[e.arm]}
+                <b>#{e.id}</b>COD {inr(e.cart)} · {e.failOpen ? "Control, failed open" : ARMS[e.arm]}
                 <em className={e.converted ? "" : "n"}>{e.failOpen ? "Not counted" : e.converted ? "Paid prepaid" : "Stays COD"}</em>
               </div>
             ))}
           </div>
         </div>
         <p className="note">
-          Simulated orders, never real shoppers. ₹113 saved per converted order is (37.5% − 5.3%) × ₹350, an estimate. Nudge cost assumed ₹1 per WhatsApp message and ₹4 per call. Offer discount excluded.
+          Simulated orders, never real shoppers. Assumptions, all estimates: a returned COD order costs about ₹250, a WhatsApp message ₹0.12, an AI voice call ₹5.50. The AI call is assumed to convert better on larger carts. Offer discount excluded.
         </p>
       </section>
     </main>

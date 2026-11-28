@@ -10,7 +10,9 @@ Hand this file to your coding agent (Claude Code or similar) as the task. Read i
 
 ## 1. What the product is
 
-PrepaidPilot rescues Cash on Delivery (COD) orders for Indian D2C brands by nudging shoppers to pay upfront. A WhatsApp pay link and a Hindi AI call are tested against doing nothing. A Flagsmith experiment proves which one saves the most rupees. The winner is rolled out.
+PrepaidPilot rescues Cash on Delivery (COD) orders for Indian D2C brands by nudging shoppers to pay upfront. AI voice calls for COD are **not novel** (ClickPost, SquadStack and others sell them), so the product is not "an AI caller". It is a **net-profit optimisation engine**: a Flagsmith experiment measures `net_saved_inr` (returned-order cost avoided minus the nudge cost) for control, a WhatsApp message and an AI voice call, then **generates a policy**: use WhatsApp below a cart value, an AI call above it. That threshold is deployed as a **second Flagsmith flag** that production reads, with no redeploy.
+
+The insight: an AI call costs about ₹5.50, a WhatsApp message about ₹0.12. On a small cart the call can convert more and still lose money.
 
 Thesis, use verbatim in UI copy and README: **"The flag decides, the experiment proves, the rollout ships."**
 
@@ -20,9 +22,11 @@ Hackathon: WeMakeDevs x Flagsmith "Toggle Wars", Track 01 (Test Something Real).
 
 | Thing | Value |
 |---|---|
-| Flag | `cod_rescue_action`, multivariate |
-| Variants | `control` 34%, `whatsapp_link` 33%, `ai_call` 33% |
+| Experiment flag | `cod_intervention`, multivariate |
+| Variants | `control` 34%, `whatsapp` 33%, `ai_voice` 33% |
 | Variant config | JSON value stored **in Flagsmith**, not in code: offer in rupees (30), language (`hi-IN`), script text |
+| Trait | `cart_value_inr`, sent with every order so results can be cut by cart value |
+| Policy flag | `prepaid_policy_threshold`, a numeric flag. Value = cart value in rupees at or above which the AI call is used; below it WhatsApp. Production reads this flag per order. Unset means no policy (control) |
 | Identity | `sha256(phone number)`, hex. The raw phone number never leaves the server and is never stored or logged. Sticky: same phone, same arm, always |
 | Fail open | If Flagsmith is unreachable or errors, treat the order as `control` and **do not** send a nudge |
 | Exposure | Intent-to-treat: an order is counted in its assigned arm as soon as it is eligible and assigned, **even if the nudge later fails** |
@@ -31,17 +35,20 @@ Hackathon: WeMakeDevs x Flagsmith "Toggle Wars", Track 01 (Test Something Real).
 
 | Metric event | Type | Direction | Role |
 |---|---|---|---|
-| `cod_converted_prepaid` | Occurrence | higher is better | goal |
+| `net_saved_inr` | Sum, per order | higher is better | **primary**: `250 × converted − intervention cost` |
+| `order_converted` | Occurrence | higher is better | secondary: shopper paid upfront |
 | `order_cancelled` | Occurrence | lower is better | guardrail |
-| `cod_net_cost` | Sum | lower is better | rupee number |
+| `intervention_cost_inr` | Sum | lower is better | numeric: 0, 0.12 or 5.50 |
+
+Flagsmith's Bayesian readout ("chance to beat", lift) on `net_saved_inr` is what the UI shows. Check the docs for how custom numeric metrics are defined.
 
 ### Rollout ladder (flag state machine)
 
-`dark launch` → `allowlist` → `canary 5%` → `experiment (34/33/33)` → `winner 95% + 5% holdout`
+`dark launch` → `allowlist` → `canary 5%` → `experiment (34/33/33)` → `policy live + 5% holdout`
 
 - The flag is **locked while the experiment runs**. Reject changes with HTTP 409 and a plain message.
-- After rollout, a **permanent 5% holdout** stays on `control`.
-- **Kill switch**: sets the flag back to `control` for everyone, immediately. Must work from any stage.
+- **Deploy policy** (the last step) writes the generated threshold to `prepaid_policy_threshold`. A **permanent 5% holdout** stays on `control` of `cod_intervention`.
+- **Kill switch**: sets `cod_intervention` back to `control` for everyone and **unsets `prepaid_policy_threshold`**, immediately. Must work from any stage.
 
 ### SDK gap, decide this first
 
@@ -73,22 +80,22 @@ A COD order arrives (from the simulator or a real webhook).
 
 Request:
 ```json
-{ "orderId": "string", "phone": "string (raw, E.164)", "amountInr": 1299, "simulated": true }
+{ "orderId": "string", "phone": "string (raw, E.164)", "cartValueInr": 1299, "simulated": true }
 ```
-Behaviour: hash the phone → get the assignment from Flagsmith → **log the exposure first** → run the nudge for the arm (`whatsapp_link` sends the pay link; `ai_call` places the Sarvam call; `control` does nothing). If anything fails, fall back to `control` and still record the exposure.
+Behaviour: hash the phone → get the assignment from Flagsmith (passing `cart_value_inr` as a trait) → **log the exposure first** → run the nudge for the arm (`whatsapp` sends the pay link; `ai_voice` places the Sarvam call; `control` does nothing). Once a policy is deployed, read `prepaid_policy_threshold` and pick WhatsApp or AI voice by `cartValueInr` for the non-holdout orders. If anything fails, fall back to `control` and still record the exposure.
 
 Response:
 ```json
-{ "orderId": "...", "arm": "control|whatsapp_link|ai_call", "identity": "sha256 hex prefix (first 12 chars)", "exposureLogged": true, "failedOpen": false }
+{ "orderId": "...", "arm": "control|whatsapp|ai_voice", "identity": "sha256 hex prefix (first 12 chars)", "exposureLogged": true, "failedOpen": false }
 ```
 
 ### `POST /api/events`
 A downstream event for an order.
 
 ```json
-{ "orderId": "string", "event": "cod_converted_prepaid | order_cancelled | cod_net_cost", "value": 1 }
+{ "orderId": "string", "event": "order_converted | order_cancelled | intervention_cost_inr | net_saved_inr", "value": 1 }
 ```
-Rules: reject any other event name with 400. Reject a conversion or cancellation for an order with **no prior exposure** (this protects the "exposure before sale" trust check). Forward to Flagsmith under the exact metric name. `value` is required for `cod_net_cost` (rupees), ignored otherwise.
+Rules: reject any other event name with 400. Reject a conversion or cancellation for an order with **no prior exposure** (this protects the "exposure before sale" trust check). Forward to Flagsmith under the exact metric name. `value` is required for `net_saved_inr` and `intervention_cost_inr` (rupees), ignored otherwise.
 
 ### `GET /api/results`
 Live experiment readout for `/live`. Prefer **real Flagsmith results**. If Flagsmith has no data yet, return the locally recorded counts and set `"source": "local"`.
@@ -98,26 +105,43 @@ Live experiment readout for `/live`. Prefer **real Flagsmith results**. If Flags
   "source": "flagsmith | local",
   "simulated": true,
   "arms": [
-    { "key": "control", "orders": 0, "converted": 0, "cancelled": 0, "netCostInr": 0 },
-    { "key": "whatsapp_link", "orders": 0, "converted": 0, "cancelled": 0, "netCostInr": 0 },
-    { "key": "ai_call", "orders": 0, "converted": 0, "cancelled": 0, "netCostInr": 0 }
+    { "key": "control", "orders": 0, "converted": 0, "cancelled": 0, "netSavedInr": 0 },
+    { "key": "whatsapp", "orders": 0, "converted": 0, "cancelled": 0, "netSavedInr": 0 },
+    { "key": "ai_voice", "orders": 0, "converted": 0, "cancelled": 0, "netSavedInr": 0 }
   ],
   "updatedAt": "ISO timestamp"
 }
 ```
 The UI computes lift, 95% range and win probability from these counts (see `lib/sim.ts`: `lift`, `phi`). Keep that maths in one shared module so frontend and backend agree.
 
+### `GET /api/policy`
+The policy generator. Groups recorded orders by `cart_value_inr`, fits `net_saved_inr` against cart value for each arm and finds where the AI voice line overtakes the WhatsApp line. The reference implementation is `lib/policy.ts` (`computePolicy`): **reuse it**, do not fork it.
+
+```json
+{
+  "ready": true,
+  "mode": "split | all_ai | all_whatsapp | learning",
+  "thresholdInr": 1050,
+  "perOrderInr": { "control": 12.9, "whatsapp": 32.1, "ai": 34.0, "policy": 38.0 },
+  "gainPer100Inr": 2382,
+  "overBestSingle100Inr": 186,
+  "orders": 6000,
+  "simulated": true
+}
+```
+It needs at least 150 orders in each of the WhatsApp and AI arms.
+
 ### Passcode gate (already built)
 `app/api/unlock/route.ts` and `lib/auth.ts` exist. `POST /api/unlock` with `{ "passcode": "..." }` checks `DEMO_PASSCODE` and sets an httpOnly cookie. In `/api/rollout`, call `await isUnlocked()` from `lib/auth.ts` instead of reading a passcode from the body, and return 401 when it is false. For local dev, `.env.local` is set to a demo value (gitignored).
 
 ### `GET /api/rollout` and `POST /api/rollout`
-`GET` returns `{ "stage": 0-4, "locked": true|false, "flagValue": "..." }`.
+`GET` returns `{ "stage": 0-4, "locked": true|false, "experimentFlag": "...", "policyThreshold": 1050 | null }`.
 
-`POST` body `{ "action": "advance" | "rollout_winner" | "kill" }`.
+`POST` body `{ "action": "advance" | "deploy_policy" | "kill" }`. `deploy_policy` recomputes the policy server side and writes the threshold to `prepaid_policy_threshold` (never trust a threshold sent by the client).
 - Needs `await isUnlocked()` to be true (see the passcode gate above), otherwise 401. If `DEMO_PASSCODE` is unset the deployment is read-only (401).
 - Writes to Flagsmith through its **management/Admin API** (this needs an organisation API token; ask the owner for one and name the variable `FLAGSMITH_ADMIN_TOKEN`). Verify the endpoint in the docs.
-- `kill` always allowed and always sets the flag to `control`.
-- `advance` and `rollout_winner` return 409 while the experiment is locked.
+- `kill` always allowed: sets `cod_intervention` to `control` and unsets `prepaid_policy_threshold`.
+- `advance` and `deploy_policy` return 409 while the experiment is locked.
 
 ### `GET /api/trust`
 Computes the four Trust Panel checks from recorded exposures and events.
@@ -140,7 +164,7 @@ Computes the four Trust Panel checks from recorded exposures and events.
 - Verdict is `do_not_trust` if **any** check fails.
 
 ### `POST /api/call` (Sarvam)
-Places one real Hindi call for an `ai_call` order, or returns the web-call fallback.
+Places one real Hindi call for an `ai_voice` order, or returns the web-call fallback.
 
 ```json
 { "orderId": "string", "phone": "string" }
@@ -148,14 +172,14 @@ Places one real Hindi call for an `ai_call` order, or returns the web-call fallb
 Use Sarvam AI Voice Agents. **Check the Sarvam docs for the outbound-call API.** If outbound calling to an Indian number needs setup the owner has not done, fall back to a web call started from the dashboard and say so in the response (`"mode": "web"`). The call script is the one stored in the Flagsmith variant JSON, in Hindi, for example: "नमस्ते आशा जी! आपका ऑर्डर कैश ऑन डिलीवरी है। अभी UPI से पेमेंट करें तो ₹30 की छूट मिलेगी।" Never hard-code the script or the offer in code.
 
 ### `POST /api/simulate`
-Seeded traffic simulator, server side, so the demo drives the **real pipeline**.
+Seeded traffic simulator, server side, so the demo drives the **real pipeline**. The frontend simulator in `lib/sim.ts` is the reference for every rate, cost and cart distribution below.
 
 ```json
 { "orders": 100, "seed": 42 }
 ```
-It generates fake phone numbers, sends each through the same code path as `POST /api/orders`, then fires `cod_converted_prepaid` / `order_cancelled` / `cod_net_cost` events with the simulated rates below. Every record it creates must carry `"simulated": true`.
+It generates fake phone numbers and cart values (₹300 to ₹3,000, skewed low), sends each through the same code path as `POST /api/orders`, then fires `order_converted` / `order_cancelled` / `net_saved_inr` events with the simulated rates below. Every record it creates must carry `"simulated": true`.
 
-Simulated true prepaid rates (public benchmark-style estimates): control **11.8%**, whatsapp_link **17.4%**, ai_call **23.1%**. Use the same mulberry32 generator as `lib/sim.ts` so runs are repeatable.
+Simulated true prepaid-conversion rates (assumptions, not data): control **5%** and WhatsApp **12%** at every cart value; AI voice **10% at ₹300 rising linearly to 24% at ₹3,000** (see `rateFor` in `lib/sim.ts`). Per-order `net_saved_inr` = `250 × converted − nudge cost`. Use the same mulberry32 generator and `SEED` as `lib/sim.ts` so runs are repeatable.
 
 ## 5. Storage
 
@@ -170,6 +194,8 @@ lib/flagsmith.ts      # one wrapper: assign(identity), logExposure, logEvent, ge
 lib/identity.ts       # sha256 of E.164 phone, server only
 lib/store.ts          # exposure + event store
 lib/stats.ts          # phi, lift, chiSquared (shared with lib/sim.ts, do not fork the maths)
+lib/policy.ts         # already built: computePolicy, armForCart. Reuse it
+app/api/policy/route.ts
 lib/sarvam.ts         # outbound call or web-call fallback
 lib/rollout.ts        # stage state machine + lock rules
 app/api/orders/route.ts
@@ -187,7 +213,7 @@ app/api/simulate/route.ts
 2. **Server pipeline**: `POST /api/orders` and `POST /api/events` with hashing, exposure-first logging and fail-open.
 3. **Simulator**: `POST /api/simulate` driving the real pipeline.
 4. **Results**: `GET /api/results` reading real Flagsmith results.
-5. **Rollout**: `GET/POST /api/rollout`, the lock, the holdout and the kill switch via the Flagsmith API.
+5. **Policy and rollout**: `GET /api/policy`, then `GET/POST /api/rollout` with the lock, the holdout, the kill switch and writing `prepaid_policy_threshold` via the Flagsmith API.
 6. **Sarvam**: one real Hindi call (or the web-call fallback).
 7. **Trust**: `GET /api/trust` with the four checks.
 8. **Wire the frontend**: replace `SimProvider` data with calls to these endpoints. Keep the look unchanged.
@@ -195,7 +221,8 @@ app/api/simulate/route.ts
 ## 8. Honesty rules (non-negotiable, judges check these)
 
 - All simulated data is labelled **simulated** in every response and in the UI. Never present it as real.
-- Market numbers are **estimates with stated assumptions**: COD orders return about 37.5% of the time versus about 5.3% for prepaid (ClickPost FY2026, estimate); a returned order costs about ₹350. So one converted order saves about (37.5% − 5.3%) × ₹350 ≈ ₹113. Nudge cost is assumed at ₹1 per WhatsApp message and ₹4 per call.
+- Costs and savings are **estimates with stated assumptions**: a returned COD order costs about ₹250 (so a converted order avoids ₹250); a WhatsApp utility message about ₹0.12; an AI voice call about ₹5.50 (roughly ₹3 to ₹6 a minute plus telephony). The assumption that the call converts better on larger carts is a **simulation choice**, labelled as such. The monthly figure assumes 10,000 COD orders a month.
+- Do not claim real brand savings. Say "simulated policy saves about ₹X lakh a month on 10,000 orders, an estimate".
 - No Flipkart internal names, code, configs or data anywhere.
 - Never log or store a raw phone number or a secret.
 
@@ -203,8 +230,9 @@ app/api/simulate/route.ts
 
 - [ ] `npm run build` and `npm run lint` pass with no type errors.
 - [ ] A simulated order produces an exposure in Flagsmith **before** its conversion event.
-- [ ] Flagsmith results show the three arms and the three metrics.
-- [ ] Killing the flag sends the next order to `control`.
+- [ ] Flagsmith results show the three arms and `net_saved_inr`.
+- [ ] `POST /api/rollout` with `deploy_policy` sets `prepaid_policy_threshold` in Flagsmith, and the next order above the threshold gets the AI call.
+- [ ] Killing the flag sends the next order to `control` and unsets the threshold.
 - [ ] Turning off the network to Flagsmith makes `POST /api/orders` return `failedOpen: true` and `control`, not a 500.
 - [ ] `/api/trust` flips to `do_not_trust` when the arm split is deliberately skewed.
 - [ ] No secret or raw phone number appears in the repo, logs or API responses.

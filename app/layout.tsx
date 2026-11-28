@@ -11,7 +11,7 @@ const devanagari = Noto_Sans_Devanagari({ variable: "--font-devanagari", subsets
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000"),
   title: { default: "PrepaidPilot", template: "%s · PrepaidPilot" },
-  description: "Turn Cash on Delivery into prepaid, and prove it in rupees. The flag decides, the experiment proves, the rollout ships.",
+  description: "Find the cart value where an AI call pays for itself, and deploy it as a Flagsmith flag. The flag decides, the experiment proves, the rollout ships.",
   openGraph: { title: "PrepaidPilot", siteName: "PrepaidPilot", type: "website" },
   twitter: { card: "summary_large_image" },
 };
