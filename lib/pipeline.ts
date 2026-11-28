@@ -13,8 +13,8 @@ import { identityOf, identityPrefix, isE164 } from "./identity";
 import {
   METRIC_EVENTS,
   addEvent,
-  allEvents,
   getOrder,
+  hasOutcome,
   putOrder,
   type Arm,
   type MetricEvent,
@@ -173,8 +173,7 @@ export async function processEvent(input: EventInput, sink: EventSink = sendNow)
   if (order.exposedAt === null)
     return fail(409, `Order ${input.orderId} has no exposure, so it is not in the experiment. Events are only accepted after an exposure.`);
   if (OUTCOME_EVENTS.has(input.event)) {
-    const done = allEvents().some((e) => e.orderId === input.orderId && OUTCOME_EVENTS.has(e.event));
-    if (done) return fail(409, `Order ${input.orderId} already has a conversion or cancellation.`);
+    if (hasOutcome(input.orderId)) return fail(409, `Order ${input.orderId} already has a conversion or cancellation.`);
   }
 
   // Strictly after the exposure, so Flagsmith counts it.

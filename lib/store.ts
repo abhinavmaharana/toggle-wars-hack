@@ -39,12 +39,17 @@ export type EventRecord = {
   simulated: boolean;
 };
 
-type Data = { orders: Record<string, OrderRecord>; events: EventRecord[] };
+/** Where the server-side simulator is in its seeded stream, so successive runs continue it. */
+export type SimCursor = { seed: number; state: number; index: number };
+
+type Data = { orders: Record<string, OrderRecord>; events: EventRecord[]; sim?: SimCursor };
 
 const FILE = path.join(process.cwd(), ".data", "store.json");
 
 // One store per server process, shared across route modules and hot reloads.
-const g = globalThis as unknown as { __ppStore?: Data; __ppSaveTimer?: NodeJS.Timeout };
+const g = globalThis as unknown as { __ppStore?: Data; __ppSaveTimer?: NodeJS.Timeout; __ppOutcomes?: Set<string> };
+
+const OUTCOMES = new Set(["order_converted", "order_cancelled"]);
 
 function load(): Data {
   if (g.__ppStore) return g.__ppStore;
@@ -82,6 +87,34 @@ export function putOrder(o: OrderRecord) {
 
 export function addEvent(e: EventRecord) {
   load().events.push(e);
+  if (OUTCOMES.has(e.event)) outcomes().add(e.orderId);
+  scheduleSave();
+}
+
+/** Orders that already have a conversion or cancellation. Indexed so the check stays fast. */
+function outcomes(): Set<string> {
+  if (!g.__ppOutcomes) g.__ppOutcomes = new Set(load().events.filter((e) => OUTCOMES.has(e.event)).map((e) => e.orderId));
+  return g.__ppOutcomes;
+}
+
+export function hasOutcome(orderId: string): boolean {
+  return outcomes().has(orderId);
+}
+
+/** Remove local events that could not be delivered, so the store never claims more than Flagsmith has. */
+export function dropEvents(pred: (e: EventRecord) => boolean) {
+  const d = load();
+  d.events = d.events.filter((e) => !pred(e));
+  g.__ppOutcomes = undefined;
+  scheduleSave();
+}
+
+export function getSimCursor(): SimCursor | undefined {
+  return load().sim;
+}
+
+export function setSimCursor(c: SimCursor) {
+  load().sim = c;
   scheduleSave();
 }
 
@@ -95,5 +128,6 @@ export function allEvents(): EventRecord[] {
 
 export function resetStore() {
   g.__ppStore = { orders: {}, events: [] };
+  g.__ppOutcomes = undefined;
   scheduleSave();
 }

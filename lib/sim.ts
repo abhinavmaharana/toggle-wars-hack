@@ -135,7 +135,7 @@ function blank(): SimState {
 }
 
 /** Cart values skew low, like real D2C baskets: most orders are small, a few are large. */
-function cartFrom(u: number): number {
+export function cartFrom(u: number): number {
   return Math.round(CART_MIN + (CART_MAX - CART_MIN) * Math.pow(u, 1.5));
 }
 
