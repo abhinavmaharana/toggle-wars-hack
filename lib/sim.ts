@@ -1,8 +1,8 @@
 // Seeded traffic simulator and the statistics behind the console.
 // Everything here is SIMULATED. Rates and costs are assumptions, never real shopper data.
 //
-// The metric is net_saved_inr per order: the RTO cost avoided when a COD order converts to prepaid,
-// minus what the nudge cost. The key assumption that makes a policy worth generating: the AI voice
+// The metric is net_saved_inr per order: the expected RTO cost avoided when a COD order converts to
+// prepaid, minus the prepaid discount paid to that shopper, minus what the nudge cost. The key assumption that makes a policy worth generating: the AI voice
 // call converts more as cart value rises (a human-sounding call builds trust on a bigger purchase),
 // while a WhatsApp message converts about the same at every cart value. The call costs ~46x more.
 
@@ -17,10 +17,20 @@ export const FLAG_POLICY = "prepaid_policy_threshold";
 export const SPLIT = [0.34, 0.33, 0.33] as const;
 /** Cancellation rate per arm (share of orders cancelled instead of paid). Drives the guardrail. */
 export const CANCEL = [0.016, 0.018, 0.02] as const;
-/** Assumed cost of one nudge in rupees (estimate): Meta utility message vs a ~1 minute AI voice call. */
-export const COST = [0, 0.12, 5.5] as const;
-/** Assumed RTO cost avoided when a COD order converts to prepaid, in rupees (estimate). */
+/**
+ * Assumed cost of one nudge in rupees (estimate). The WhatsApp offer is a Meta *marketing* template
+ * (not utility), vendor-reported at roughly ₹0.70-0.80 per message; we use ₹0.75. The AI call is
+ * ~1 minute at roughly ₹3-6 a minute plus telephony.
+ */
+export const COST = [0, 0.75, 5.5] as const;
+/** Expected RTO loss avoided when a COD order converts to prepaid, in rupees (an estimate, not a fixed cost). */
 export const RTO_SAVED = 250;
+/** Prepaid discount given to every shopper who converts, in rupees. Paid even to shoppers who would have accepted the parcel anyway. */
+export const OFFER_INR = 30;
+/** net_saved_inr for one order. The single source of the money formula: (RTO_SAVED - OFFER_INR) x converted - cost. */
+export function netSaved(converted: boolean, cost: number): number {
+  return (converted ? RTO_SAVED - OFFER_INR : 0) - cost;
+}
 export const COLORS = ["#8b8f9c", "#ff7a2f", "#4f46ff"] as const;
 /** Number of distinct simulated shoppers. Orders are drawn from this pool so some shoppers repeat. */
 export const POOL = 6000;
@@ -141,7 +151,7 @@ function step(st: SimState) {
   const q = rateFor(arm, cart);
   const converted = r2 < q;
   const cancelled = !converted && r3 < CANCEL[arm] / (1 - q);
-  const y = (converted ? RTO_SAVED : 0) - COST[arm];
+  const y = netSaved(converted, COST[arm]);
   st.seed = s4;
   const a = st.arms[arm];
   a.n++;
@@ -278,5 +288,5 @@ export function chiSquared(counts: number[]): number {
 export const CHI_LIMIT = 9.21;
 
 export const inr = (x: number) => "₹" + Math.round(x).toLocaleString("en-IN");
-/** Rupees with paise precision, for per-message costs like ₹0.12. */
+/** Rupees with paise precision, for per-message costs like ₹0.75. */
 export const inr2 = (x: number) => "₹" + x.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });

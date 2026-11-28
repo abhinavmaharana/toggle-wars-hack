@@ -12,7 +12,7 @@ Hand this file to your coding agent (Claude Code or similar) as the task. Read i
 
 PrepaidPilot rescues Cash on Delivery (COD) orders for Indian D2C brands by nudging shoppers to pay upfront. AI voice calls for COD are **not novel** (ClickPost, SquadStack and others sell them), so the product is not "an AI caller". It is a **net-profit optimisation engine**: a Flagsmith experiment measures `net_saved_inr` (returned-order cost avoided minus the nudge cost) for control, a WhatsApp message and an AI voice call, then **generates a policy**: use WhatsApp below a cart value, an AI call above it. That threshold is deployed as a **second Flagsmith flag** that production reads, with no redeploy.
 
-The insight: an AI call costs about ₹5.50, a WhatsApp message about ₹0.12. On a small cart the call can convert more and still lose money.
+The insight: an AI call costs about ₹5.50, a WhatsApp marketing message about ₹0.75. On a small cart the call can convert more and still lose money.
 
 Thesis, use verbatim in UI copy and README: **"The flag decides, the experiment proves, the rollout ships."**
 
@@ -35,10 +35,10 @@ Hackathon: WeMakeDevs x Flagsmith "Toggle Wars", Track 01 (Test Something Real).
 
 | Metric event | Type | Direction | Role |
 |---|---|---|---|
-| `net_saved_inr` | Sum, per order | higher is better | **primary**: `250 × converted − intervention cost` |
+| `net_saved_inr` | Sum, per order | higher is better | **primary**: `(250 − 30) × converted − intervention cost` |
 | `order_converted` | Occurrence | higher is better | secondary: shopper paid upfront |
 | `order_cancelled` | Occurrence | lower is better | guardrail |
-| `intervention_cost_inr` | Sum | lower is better | numeric: 0, 0.12 or 5.50 |
+| `intervention_cost_inr` | Sum | lower is better | numeric: 0, 0.75 or 5.50 |
 
 Flagsmith's Bayesian readout ("chance to beat", lift) on `net_saved_inr` is what the UI shows. Check the docs for how custom numeric metrics are defined.
 
@@ -195,7 +195,7 @@ Seeded traffic simulator, server side, so the demo drives the **real pipeline**.
 ```
 It generates fake phone numbers and cart values (₹300 to ₹3,000, skewed low), sends each through the same code path as `POST /api/orders`, then fires `order_converted` / `order_cancelled` / `net_saved_inr` events with the simulated rates below. Every record it creates must carry `"simulated": true`.
 
-Simulated true prepaid-conversion rates (assumptions, not data): control **5%** and WhatsApp **12%** at every cart value; AI voice **10% at ₹300 rising linearly to 24% at ₹3,000** (see `rateFor` in `lib/sim.ts`). Per-order `net_saved_inr` = `250 × converted − nudge cost`. Use the same mulberry32 generator and `SEED` as `lib/sim.ts` so runs are repeatable.
+Simulated true prepaid-conversion rates (assumptions, not data): control **5%** and WhatsApp **12%** at every cart value; AI voice **10% at ₹300 rising linearly to 24% at ₹3,000** (see `rateFor` in `lib/sim.ts`). Per-order `net_saved_inr` = `(250 − 30) × converted − nudge cost` (`netSaved` in `lib/sim.ts`). Use the same mulberry32 generator and `SEED` as `lib/sim.ts` so runs are repeatable.
 
 ## 5. Storage
 
@@ -237,7 +237,7 @@ app/api/simulate/route.ts
 ## 8. Honesty rules (non-negotiable, judges check these)
 
 - All simulated data is labelled **simulated** in every response and in the UI. Never present it as real.
-- Costs and savings are **estimates with stated assumptions**: a returned COD order costs about ₹250 (so a converted order avoids ₹250); a WhatsApp utility message about ₹0.12; an AI voice call about ₹5.50 (roughly ₹3 to ₹6 a minute plus telephony). The assumption that the call converts better on larger carts is a **simulation choice**, labelled as such. The monthly figure assumes 10,000 COD orders a month.
+- Costs and savings are **estimates with stated assumptions**: a returned COD order is an expected loss of about ₹250 (so a converted order avoids ₹250 minus the ₹30 discount); a WhatsApp marketing message about ₹0.75 (vendor-reported ₹0.70-0.80); an AI voice call about ₹5.50 (roughly ₹3 to ₹6 a minute plus telephony). The assumption that the call converts better on larger carts is a **simulation choice**, labelled as such. The monthly figure assumes 10,000 COD orders a month.
 - Do not claim real brand savings. Say "simulated policy saves about ₹X lakh a month on 10,000 orders, an estimate".
 - No Flipkart internal names, code, configs or data anywhere.
 - Never log or store a raw phone number or a secret.

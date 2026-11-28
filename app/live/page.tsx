@@ -177,7 +177,7 @@ export default function LivePage() {
                   )}
           </h2>
           <p className="polsub">
-            An AI call costs {inr2(5.5)} and a WhatsApp message {inr2(0.12)}. The call converts more as the cart grows, so it only pays for itself above a threshold. Dots are what we observed, lines are the fitted trend.
+            An AI call costs {inr2(5.5)} and a WhatsApp marketing message about {inr2(0.75)}. The call converts more as the cart grows, so it only pays for itself above a threshold. Dots are what we observed, lines are the fitted trend.
           </p>
           <div className="polgrid">
             <div>
@@ -294,7 +294,7 @@ export default function LivePage() {
           </div>
         </div>
         <p className="note">
-          Simulated orders, never real shoppers. Assumptions, all estimates: a returned COD order costs about ₹250, a WhatsApp message ₹0.12, an AI voice call ₹5.50. The AI call is assumed to convert better on larger carts. Offer discount excluded.
+          Simulated orders, never real shoppers. Assumptions, all estimates: a returned COD order is an expected loss of about ₹250, a WhatsApp marketing message about ₹0.75 (vendor-reported ₹0.70-0.80), an AI voice call ₹5.50. Every converted order is net of the ₹30 prepaid discount. The AI call is assumed to convert better on larger carts.
         </p>
       </section>
     </main>

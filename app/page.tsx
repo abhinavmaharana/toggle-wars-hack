@@ -97,7 +97,7 @@ function HeroConsole() {
         </div>
         <div className="foot">
           <span>Simulated traffic · seed {SEED}</span>
-          <span>Estimates: ₹250 per returned order, {inr2(0.12)} WhatsApp, {inr2(5.5)} call</span>
+          <span>Estimates: ~₹250 expected loss per returned order, {inr2(0.75)} WhatsApp, {inr2(5.5)} call, ₹30 offer</span>
         </div>
       </div>
     </div>
@@ -195,7 +195,7 @@ export default function Home() {
           <div className="eyebrow">02 · The experiment proves</div>
           <h2>Not one winner. A rule for every cart.</h2>
           <p className="lede">
-            The metric is net_saved_inr: the returned-order cost avoided, minus what the nudge cost. An AI call costs {inr2(5.5)}, a WhatsApp message {inr2(0.12)}. On a small cart the call loses money even when it converts more.
+            The metric is net_saved_inr: the expected returned-order loss avoided, minus the ₹30 prepaid discount, minus what the nudge cost. An AI call costs {inr2(5.5)}, a WhatsApp marketing message about {inr2(0.75)}. On a small cart the call loses money even when it converts more.
           </p>
           <Rise className="panel" style={{ marginTop: 44 }}>
             <h3 className="pol2">
