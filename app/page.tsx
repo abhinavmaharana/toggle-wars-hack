@@ -39,15 +39,21 @@ function Rise({ className = "", children, style }: { className?: string; childre
 }
 
 function HeroConsole() {
-  const [sim, setSim] = useState(() => initialState());
+  const server = useSim();
+  const [local, setLocal] = useState(() => initialState());
   const win = useRef<HTMLDivElement>(null);
+  const serverTotal = server.sim.arms[0].n + server.sim.arms[1].n + server.sim.arms[2].n;
+  // Use what the server recorded through Flagsmith once there is enough of it; otherwise a local demo.
+  const fromServer = server.loaded && serverTotal >= 300;
+  const sim = fromServer ? server.sim : local;
 
   useEffect(() => {
+    if (fromServer) return;
     const t = setInterval(() => {
-      if (!document.hidden) setSim((s) => addOrders(s, 30));
+      if (!document.hidden) setLocal((s) => addOrders(s, 30));
     }, 900);
     return () => clearInterval(t);
-  }, []);
+  }, [fromServer]);
 
   const policy = computePolicy(sim);
   const shown = useTween(policy.ready ? policy.gainPer100 : 0);
@@ -68,7 +74,7 @@ function HeroConsole() {
           <i />
           <i />
           <i />
-          &nbsp; {FLAG_EXPERIMENT} <span>simulating…</span>
+          &nbsp; {FLAG_EXPERIMENT} <span>{fromServer ? "from Flagsmith run" : "simulating…"}</span>
         </div>
         <div className="body">
           <div>
@@ -96,7 +102,7 @@ function HeroConsole() {
           </div>
         </div>
         <div className="foot">
-          <span>Simulated traffic · seed {SEED}</span>
+          <span>{fromServer ? "Simulated orders recorded through Flagsmith" : `Simulated traffic · seed ${SEED}`}</span>
           <span>Estimates: ~₹250 expected loss per returned order, {inr2(0.75)} WhatsApp, {inr2(5.5)} call, ₹30 offer</span>
         </div>
       </div>
@@ -105,8 +111,9 @@ function HeroConsole() {
 }
 
 export default function Home() {
-  const { stage, rollOut, kill, say } = useSim();
-  const [policySim] = useState(() => initialState());
+  const { stage, rollOut, kill, say, sim: serverSim, loaded } = useSim();
+  const [localSim] = useState(() => initialState());
+  const policySim = loaded && serverSim.arms[1].n + serverSim.arms[2].n >= 300 ? serverSim : localSim;
   const policy = computePolicy(policySim);
   const scrollTo = (id: string) => (e: React.MouseEvent) => {
     e.preventDefault();
