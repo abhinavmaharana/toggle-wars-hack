@@ -371,3 +371,12 @@ body{padding-bottom:calc(74px + env(safe-area-inset-bottom,0px))}
 .pwrap{overflow-x:auto;-webkit-overflow-scrolling:touch}.pwrap .pchart{min-width:560px}
 @media(max-width:560px){.sim{display:none}.tourbtn{margin-left:0;padding:8px 12px}.app .policy{padding:18px}.logo{font-size:16px}}
 .app .big{white-space:nowrap}.app .big small{white-space:nowrap}
+/* shopper on phones: pickers first, then the phone, then the steps and play button */
+@media(max-width:860px){
+.app .stage>div:first-child{display:contents}
+.app .stage>div:last-child{order:1}
+.app .stage .steps{order:2;max-width:none}
+.app .stage .ctl{order:3;margin-top:0}
+.app .stage .seg{margin:0;align-self:start;max-width:100%;overflow-x:auto}
+.app .stage .decide{max-width:none}
+}
