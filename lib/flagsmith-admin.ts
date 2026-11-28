@@ -16,7 +16,8 @@ import { FLAG_EXPERIMENT, FLAG_POLICY, FlagsmithError } from "./flagsmith";
 // version: POST environments/{numeric id}/features/{feature id}/versions/ (documented).
 
 const ADMIN_URL = process.env.FLAGSMITH_ADMIN_URL || "https://api.flagsmith.com/api/v1/";
-const TIMEOUT_MS = 8000;
+// The admin API can take several seconds per call (seen ~5 s for a list), so allow plenty.
+const TIMEOUT_MS = 25_000;
 
 function token(): string {
   const t = process.env.FLAGSMITH_ADMIN_TOKEN;
@@ -122,7 +123,15 @@ export async function completeExperiment(id: number) {
 
 /** Start a fresh experiment with the same name, hypothesis, metric and split as the latest one. */
 export async function restartExperiment(): Promise<Experiment> {
-  const [last] = await listExperiments();
+  const list = await listExperiments();
+  // An earlier attempt may have created the experiment and then timed out before starting it:
+  // start that one rather than leaving a stray draft behind.
+  const draft = list.find((e) => e.status === "created");
+  if (draft) {
+    await ok("POST", `environments/${envKey()}/experiments/${draft.id}/start/`);
+    return { ...draft, status: "running" };
+  }
+  const last = list[0];
   if (!last) throw new FlagsmithError("No earlier experiment to copy. Create one in the Flagsmith dashboard first.");
   const full = await ok<Experiment & { feature: { initial_value: string; multivariate_options: { id: number; key: string | null }[] } }>(
     "GET",
