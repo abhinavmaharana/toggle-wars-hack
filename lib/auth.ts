@@ -18,25 +18,24 @@ const g = globalThis as unknown as { __ppOpen?: { v: boolean; at: number } };
 export async function demoOpen(): Promise<boolean> {
   const c = g.__ppOpen;
   if (c && Date.now() - c.at < OPEN_CACHE_MS) return c.v;
-  let v = false;
   try {
     const key = process.env.FLAGSMITH_SERVER_KEY || process.env.FLAGSMITH_ENVIRONMENT_KEY;
-    if (key) {
-      const r = await fetch("https://edge.api.flagsmith.com/api/v1/flags/", {
-        headers: { "X-Environment-Key": key },
-        signal: AbortSignal.timeout(3000),
-        cache: "no-store",
-      });
-      if (r.ok) {
-        const flags = (await r.json()) as { enabled: boolean; feature: { name: string } }[];
-        v = flags.some((f) => f.feature.name === FLAG_CONTROLS_OPEN && f.enabled);
-      }
-    }
+    if (!key) return false;
+    const r = await fetch("https://edge.api.flagsmith.com/api/v1/flags/", {
+      headers: { "X-Environment-Key": key },
+      signal: AbortSignal.timeout(5000),
+      cache: "no-store",
+    });
+    if (!r.ok) return false;
+    const flags = (await r.json()) as { enabled: boolean; feature: { name: string } }[];
+    const v = flags.some((f) => f.feature.name === FLAG_CONTROLS_OPEN && f.enabled);
+    g.__ppOpen = { v, at: Date.now() };
+    return v;
   } catch {
-    v = false;
+    // Locked for this request only. Not cached: a slow first call after the server wakes up must
+    // not lock the controls for the next 15 seconds.
+    return false;
   }
-  g.__ppOpen = { v, at: Date.now() };
-  return v;
 }
 
 /** True when a server passcode is configured. Without one the deployment is read-only. */

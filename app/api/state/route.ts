@@ -1,5 +1,5 @@
 import { connection } from "next/server";
-import { canDrive } from "@/lib/auth";
+import { canDrive, isUnlocked } from "@/lib/auth";
 import { flagsmithReadout } from "@/lib/results";
 import { getRolloutView } from "@/lib/rollout";
 import { buildSimState } from "@/lib/server-state";
@@ -10,7 +10,7 @@ import { ARM_KEYS, getRollout } from "@/lib/store";
 
 export async function GET() {
   await connection();
-  const [rollout, readout, drive] = await Promise.all([getRolloutView(), flagsmithReadout(), canDrive()]);
+  const [rollout, readout, drive, unlocked] = await Promise.all([getRolloutView(), flagsmithReadout(), canDrive(), isUnlocked()]);
   // Only show Flagsmith's readout for the run this console is on; after a reset there is none yet.
   const current = getRollout().experimentId ?? null;
   const snap = readout.snap && current !== null && readout.snap.experimentId === current ? readout.snap : null;
@@ -19,6 +19,7 @@ export async function GET() {
     sim: buildSimState(),
     rollout,
     canDrive: drive,
+    unlocked,
     flagsmith: snap
       ? {
           experimentId: snap.experimentId,

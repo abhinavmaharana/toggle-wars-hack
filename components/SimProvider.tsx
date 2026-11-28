@@ -75,6 +75,7 @@ type StateResponse = {
   sim: Omit<SimState, "seen">;
   rollout: { stage: number; policyThreshold: number | null; experiment: { id: number; status: string } | null };
   canDrive: boolean;
+  unlocked: boolean;
   flagsmith: FlagsmithReadout;
 };
 
@@ -118,6 +119,7 @@ export function SimProvider({ children }: { children: React.ReactNode }) {
       setDeployed(j.rollout.policyThreshold);
       setFlagsmith(j.flagsmith);
       setCanDrive(j.canDrive);
+      setUnlocked(j.unlocked);
       setExperimentId(j.rollout.experiment?.id ?? null);
       setLoaded(true);
       return j;
@@ -185,7 +187,9 @@ export function SimProvider({ children }: { children: React.ReactNode }) {
       action: "advance" | "start_experiment" | "deploy_policy" | "kill" | "reset",
       done: (j: { stage: number; policyThreshold: number | null }) => string,
     ): Promise<boolean> => {
-      if (!unlocked) {
+      // Ask the server again before showing the passcode box: the page may have loaded while the
+      // server was waking up and could not read the open-controls flag yet.
+      if (!unlocked && !(await refresh())?.unlocked) {
         setDialogOpen(true);
         return false;
       }
@@ -241,17 +245,23 @@ export function SimProvider({ children }: { children: React.ReactNode }) {
       toggleRun: () => {
         if (running) return setRunning(false);
         if (starting) return;
-        if (!canDrive) return setDialogOpen(true);
-        // No experiment running (kill switch, or an early rollout step): start one first, so the
-        // orders are measured instead of all going to control.
-        if (stage < 3) {
-          setStarting(true);
-          void rollout("start_experiment", () => "New Flagsmith experiment started, 34/33/33. Sending orders…")
-            .then((ok) => ok && setRunning(true))
-            .finally(() => setStarting(false));
-          return;
-        }
-        setRunning(true);
+        setStarting(true);
+        void (async () => {
+          try {
+            // Re-check with the server rather than trusting a locked state from page load.
+            const fresh = canDrive ? null : await refresh();
+            if (!canDrive && !fresh?.canDrive) return setDialogOpen(true);
+            // No experiment running (kill switch, or an early rollout step): start one first, so
+            // the orders are measured instead of all going to control.
+            if ((fresh?.rollout.stage ?? stage) < 3) {
+              const ok = await rollout("start_experiment", () => "New Flagsmith experiment started, 34/33/33. Sending orders…");
+              if (!ok) return;
+            }
+            setRunning(true);
+          } finally {
+            setStarting(false);
+          }
+        })();
       },
       autoStart: () => {
         if (started.current || !canDrive || stage !== 3) return;
@@ -275,7 +285,7 @@ export function SimProvider({ children }: { children: React.ReactNode }) {
       advance: () =>
         void rollout("advance", (j) => (j.stage === 3 ? "New Flagsmith experiment started, 34/33/33" : `Rollout moved to ${STEPS[j.stage]}`)),
     }),
-    [sim, loaded, running, stage, deployed, flagsmith, canDrive, experimentId, starting, broken, outage, unlocked, dialogOpen, toast, say, rollout],
+    [sim, loaded, running, stage, deployed, flagsmith, canDrive, experimentId, starting, broken, outage, unlocked, dialogOpen, toast, say, rollout, refresh],
   );
 
   return <SimContext.Provider value={value}>{children}</SimContext.Provider>;
