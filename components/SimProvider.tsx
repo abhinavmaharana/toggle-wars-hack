@@ -36,6 +36,10 @@ type Ctx = {
   flagsmith: FlagsmithReadout;
   /** May this browser send simulated orders (unlocked, or a local server without a passcode)? */
   canDrive: boolean;
+  /** The Flagsmith experiment currently running, if any. */
+  experimentId: number | null;
+  /** Start orders is starting a new Flagsmith experiment first. */
+  starting: boolean;
   toggleRun: () => void;
   /** Start the order stream once per visit, so Live opens with motion. */
   autoStart: () => void;
@@ -69,7 +73,7 @@ export function useSim(): Ctx {
 
 type StateResponse = {
   sim: Omit<SimState, "seen">;
-  rollout: { stage: number; policyThreshold: number | null };
+  rollout: { stage: number; policyThreshold: number | null; experiment: { id: number; status: string } | null };
   canDrive: boolean;
   flagsmith: FlagsmithReadout;
 };
@@ -84,6 +88,8 @@ export function SimProvider({ children }: { children: React.ReactNode }) {
   const [deployed, setDeployed] = useState<number | null>(null);
   const [flagsmith, setFlagsmith] = useState<FlagsmithReadout>(null);
   const [canDrive, setCanDrive] = useState(false);
+  const [experimentId, setExperimentId] = useState<number | null>(null);
+  const [starting, setStarting] = useState(false);
   const [broken, setBroken] = useState<ReadonlySet<CheckId>>(new Set());
   const [outage, setOutage] = useState(false);
   const [unlocked, setUnlocked] = useState(false);
@@ -112,6 +118,7 @@ export function SimProvider({ children }: { children: React.ReactNode }) {
       setDeployed(j.rollout.policyThreshold);
       setFlagsmith(j.flagsmith);
       setCanDrive(j.canDrive);
+      setExperimentId(j.rollout.experiment?.id ?? null);
       setLoaded(true);
       return j;
     } catch {
@@ -174,8 +181,14 @@ export function SimProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const rollout = useCallback(
-    async (action: "advance" | "deploy_policy" | "kill", done: (j: { stage: number; policyThreshold: number | null }) => string) => {
-      if (!unlocked) return setDialogOpen(true);
+    async (
+      action: "advance" | "start_experiment" | "deploy_policy" | "kill",
+      done: (j: { stage: number; policyThreshold: number | null }) => string,
+    ): Promise<boolean> => {
+      if (!unlocked) {
+        setDialogOpen(true);
+        return false;
+      }
       say("Writing to Flagsmith…");
       try {
         const r = await fetch("/api/rollout", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }) });
@@ -184,13 +197,18 @@ export function SimProvider({ children }: { children: React.ReactNode }) {
           setUnlocked(false);
           setDialogOpen(true);
         }
-        if (!r.ok) return say(j.error ?? "Rollout change failed");
+        if (!r.ok) {
+          say(j.error ?? "Rollout change failed");
+          return false;
+        }
         setStage(j.stage);
         setDeployed(j.policyThreshold);
         say(j.errors?.length ? `${done(j)} Flagsmith reported: ${j.errors[0]}` : done(j));
-        void refresh();
+        await refresh();
+        return true;
       } catch {
         say("Could not reach the server");
+        return false;
       }
     },
     [unlocked, say, refresh],
@@ -205,6 +223,8 @@ export function SimProvider({ children }: { children: React.ReactNode }) {
       deployed,
       flagsmith,
       canDrive,
+      experimentId,
+      starting,
       broken,
       outage,
       toggleOutage: () => setOutage((o) => !o),
@@ -216,11 +236,19 @@ export function SimProvider({ children }: { children: React.ReactNode }) {
       toast,
       say,
       toggleRun: () => {
-        if (!running && !canDrive) {
-          setDialogOpen(true);
+        if (running) return setRunning(false);
+        if (starting) return;
+        if (!canDrive) return setDialogOpen(true);
+        // No experiment running (kill switch, or an early rollout step): start one first, so the
+        // orders are measured instead of all going to control.
+        if (stage < 3) {
+          setStarting(true);
+          void rollout("start_experiment", () => "New Flagsmith experiment started, 34/33/33. Sending orders…")
+            .then((ok) => ok && setRunning(true))
+            .finally(() => setStarting(false));
           return;
         }
-        setRunning((r) => !r);
+        setRunning(true);
       },
       autoStart: () => {
         if (started.current || !canDrive || stage !== 3) return;
@@ -242,7 +270,7 @@ export function SimProvider({ children }: { children: React.ReactNode }) {
       advance: () =>
         void rollout("advance", (j) => (j.stage === 3 ? "New Flagsmith experiment started, 34/33/33" : `Rollout moved to ${STEPS[j.stage]}`)),
     }),
-    [sim, loaded, running, stage, deployed, flagsmith, canDrive, broken, outage, unlocked, dialogOpen, toast, say, rollout],
+    [sim, loaded, running, stage, deployed, flagsmith, canDrive, experimentId, starting, broken, outage, unlocked, dialogOpen, toast, say, rollout],
   );
 
   return <SimContext.Provider value={value}>{children}</SimContext.Provider>;

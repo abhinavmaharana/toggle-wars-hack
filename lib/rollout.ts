@@ -86,6 +86,26 @@ export async function advance(): Promise<RolloutView> {
   return getRolloutView();
 }
 
+/**
+ * One click from "nothing running" to a live experiment: from dark launch, allowlist or canary, go
+ * straight to the experiment stage and start a fresh Flagsmith experiment. Used by Start orders.
+ */
+export async function startExperiment(): Promise<RolloutView> {
+  await ensureRollout();
+  const running = await runningExperiment();
+  if (running) {
+    if (getRollout().stage !== 3) save(3, null, running.id);
+    return getRolloutView();
+  }
+  if (getRollout().stage >= 4)
+    throw new RolloutError("The policy is live. Use the kill switch first, then start a new experiment.", 409);
+  await setTreatedShare(0);
+  const created = await restartExperiment();
+  resetReadout();
+  save(3, null, created.id);
+  return getRolloutView();
+}
+
 export async function deployPolicy(): Promise<RolloutView & { thresholdInr: number }> {
   await ensureRollout();
   const policy = computePolicy(serverSimState());
