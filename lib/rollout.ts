@@ -134,12 +134,18 @@ export async function kill(): Promise<RolloutView & { errors: string[] }> {
       errors.push(e.message);
     }
   };
-  await step(async () => {
-    const exp = await runningExperiment();
-    if (exp) await completeExperiment(exp.id);
-  });
-  await step(() => setTreatedShare(0));
-  await step(() => setPolicyThreshold(null));
+  // The threshold is independent of the experiment, so it is cleared in parallel; the split is
+  // written after the experiment ends so Flagsmith's own completion can't overwrite it.
+  await Promise.all([
+    (async () => {
+      await step(async () => {
+        const exp = await runningExperiment();
+        if (exp) await completeExperiment(exp.id);
+      });
+      await step(() => setTreatedShare(0));
+    })(),
+    step(() => setPolicyThreshold(null)),
+  ]);
   clearAssignments();
   return { ...(await getRolloutView()), errors };
 }
@@ -150,10 +156,15 @@ export async function kill(): Promise<RolloutView & { errors: string[] }> {
  * events; the next Start orders begins a new experiment from zero.
  */
 export async function resetAll(): Promise<RolloutView & { errors: string[] }> {
+  // Clear the console first so a poll during the slow Flagsmith calls already shows zero.
+  const clear = () => {
+    resetStore();
+    setRollout({ stage: 0, threshold: null, updatedAt: Date.now(), experimentId: null });
+    resetReadout();
+  };
+  clear();
   const { errors } = await kill();
-  resetStore();
-  setRollout({ stage: 0, threshold: null, updatedAt: Date.now(), experimentId: null });
-  resetReadout();
+  clear();
   return { ...(await getRolloutView()), errors };
 }
 
