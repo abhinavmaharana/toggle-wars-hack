@@ -105,10 +105,21 @@ async function placeCallOnce(phone: string, s: CallScript, meta: { orderId: stri
     // Sarvam's error text can quote the request, so only its error code or field names are kept.
     let hint = "";
     try {
-      const j = JSON.parse(text) as { detail?: { loc?: unknown[]; msg?: string }[] | string; error?: { code?: string } };
-      if (Array.isArray(j.detail)) hint = j.detail.map((d) => `${(d.loc ?? []).join(".")}: ${d.msg ?? ""}`).join("; ");
-      else if (j.error?.code) hint = j.error.code;
-    } catch {}
+      const j = JSON.parse(text) as {
+        detail?: { loc?: unknown[]; msg?: unknown }[] | unknown;
+        error?: { code?: unknown; message?: unknown } | unknown;
+        message?: unknown;
+      };
+      if (Array.isArray(j.detail)) hint = j.detail.map((d) => `${(d?.loc ?? []).join(".")}: ${String(d?.msg ?? "")}`).join("; ");
+      else if (j.error && typeof j.error === "object") {
+        const er = j.error as { code?: unknown; message?: unknown };
+        hint = [er.code, er.message].filter((x) => x != null).map(String).join(": ");
+      } else hint = String(j.detail ?? j.error ?? j.message ?? "");
+    } catch {
+      hint = text.slice(0, 120);
+    }
+    // Never echo a phone number from Sarvam's text.
+    hint = hint.replace(/\+?\d[\d\s-]{6,}\d/g, "•••");
     throw new SarvamError(`Sarvam returned ${res.status}${hint ? ` (${hint.slice(0, 200)})` : ""} for order ${meta.orderId}`, res.status);
   }
   let j: { attempt_id?: string };
