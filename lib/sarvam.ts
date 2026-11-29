@@ -53,10 +53,24 @@ export class SarvamError extends Error {
   }
 }
 
-export type CallScript = { script: string; offerInr: number; language: string };
+/**
+ * variables: per-call values for the agent (Sarvam "agent variables", e.g. order_id, cart_value_inr).
+ * The agent's instructions in the Sarvam dashboard reference them, so the call talks about this order.
+ */
+export type CallScript = { script: string; offerInr: number; language: string; variables?: Record<string, string> };
 
 /** Place the call. Returns Sarvam's attempt id. Throws SarvamError; never includes the phone in errors. */
 export async function placeCall(phone: string, s: CallScript, meta: { orderId: string }): Promise<string> {
+  try {
+    return await placeCallOnce(phone, s, meta);
+  } catch (err) {
+    // An agent that doesn't define these variables may reject them: place the call without them.
+    if (err instanceof SarvamError && err.status === 422 && s.variables) return placeCallOnce(phone, { ...s, variables: undefined }, meta);
+    throw err;
+  }
+}
+
+async function placeCallOnce(phone: string, s: CallScript, meta: { orderId: string }): Promise<string> {
   const e = process.env;
   const version = Number(e.SARVAM_APP_VERSION);
   if (!Number.isInteger(version)) throw new SarvamError("SARVAM_APP_VERSION must be a whole number", null);
@@ -66,6 +80,7 @@ export async function placeCall(phone: string, s: CallScript, meta: { orderId: s
       app_id: e.SARVAM_APP_ID,
       app_version: version,
       connection_config: { connection_id: e.SARVAM_CONNECTION_ID, agent_phone_number: e.SARVAM_AGENT_PHONE },
+      ...(s.variables ? { agent_variables: s.variables } : {}),
       app_overrides: { initial_bot_message: s.script, ...(language ? { initial_language_name: language } : {}) },
     },
     user_config: { user_phone_number: phone },

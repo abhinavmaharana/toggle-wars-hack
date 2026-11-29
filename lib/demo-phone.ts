@@ -190,11 +190,32 @@ async function start(runId: string, canCall: boolean): Promise<DemoPhoneStartRes
   return { ...state(canCall), started: true };
 }
 
+/**
+ * The order the presenter's call is about: a fixed, plausible COD order (demo data, not a real
+ * purchase). Sent to the Sarvam agent as variables so it talks about this order.
+ */
+function demoOrder(runId: string, offerInr: number): Record<string, string> {
+  const tail = runId.replace(/\W/g, "").slice(-4).toUpperCase() || "0001";
+  return {
+    order_id: `PP-${tail}`,
+    item_name: "Wireless earbuds",
+    cart_value_inr: "1499",
+    payment_method: "Cash on Delivery",
+    offer_inr: String(offerInr),
+    store_name: "PrepaidPilot Demo Store",
+  };
+}
+
 async function placeDemoCall(cur: Internal, phone: string, script: string, voice: ArmConfig | null) {
   try {
     const attemptId = await placeCall(
       phone,
-      { script, offerInr: voice?.offer_inr ?? 30, language: voice?.script?.trim() ? voice.language : "en-IN" },
+      {
+        script,
+        offerInr: voice?.offer_inr ?? 30,
+        language: voice?.script?.trim() ? voice.language : "en-IN",
+        variables: demoOrder(cur.run.runId, voice?.offer_inr ?? 30),
+      },
       { orderId: `demo-${cur.run.runId}` },
     );
     cur.attemptId = attemptId;
