@@ -97,3 +97,68 @@ export async function placeCall(phone: string, s: CallScript, meta: { orderId: s
   if (!j.attempt_id) throw new SarvamError("Sarvam accepted the call but returned no attempt id", res.status);
   return j.attempt_id;
 }
+
+// ---------- call status ----------
+// Sarvam has no "get outbound by attempt id" endpoint. The closest is the Analytics API's List
+// attempts, filtered by attempt_id:
+//   GET https://apps.sarvam.ai/api/analytics/v1/{org}/{ws}/{app}/attempts   (X-API-Key)
+//   Docs: https://docs.sarvam.ai/voice-agents/api/analytics/attempts
+// An attempt shows up there once Sarvam has logged it (in practice after the call ends), and list
+// responses are cached for 60 seconds, so this gives the outcome, not live ringing.
+// The response also carries the full user_contact; only the status fields below are read.
+
+const ANALYTICS_URL = process.env.SARVAM_ANALYTICS_URL || "https://apps.sarvam.ai/api/analytics/v1/";
+
+export type CallStatus = {
+  /** "connected", "no_answer" or "failed" for a voice call. */
+  connectivity: string;
+  durationSec: number;
+  /** USER_ENDS, AGENT_ENDS, VOICEMAIL, NO_END_REASON. */
+  endedBy: string | null;
+  failureReason: string | null;
+  ended: boolean;
+};
+
+// ISO 8601 with an explicit offset, as the Analytics API asks for.
+const isoUtc = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "+00:00");
+
+/**
+ * Outcome of an outbound attempt, or null while Sarvam has not logged it yet.
+ * `placedAt` bounds the search window. Throws SarvamError.
+ */
+export async function getCallStatus(attemptId: string, placedAt: number): Promise<CallStatus | null> {
+  const e = process.env;
+  const q = new URLSearchParams({
+    start_datetime: isoUtc(placedAt - 10 * 60_000),
+    end_datetime: isoUtc(Date.now() + 60_000),
+    limit: "5",
+    filter_conditions: JSON.stringify([{ field: "attempt_id", operator: "equals", value: attemptId }]),
+  });
+  let res: Response;
+  try {
+    res = await fetch(`${ANALYTICS_URL}${e.SARVAM_ORG_ID}/${e.SARVAM_WORKSPACE_ID}/${e.SARVAM_APP_ID}/attempts?${q}`, {
+      headers: { "X-API-Key": e.SARVAM_API_KEY ?? "" },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+      cache: "no-store",
+    });
+  } catch (err) {
+    throw new SarvamError(`Sarvam unreachable: ${(err as Error).name}`, null);
+  }
+  if (!res.ok) throw new SarvamError(`Sarvam analytics returned ${res.status}`, res.status);
+  let j: { items?: Record<string, unknown>[] };
+  try {
+    j = (await res.json()) as typeof j;
+  } catch {
+    throw new SarvamError("Sarvam analytics returned unreadable JSON", res.status);
+  }
+  const a = (j.items ?? []).find((i) => i.attempt_id === attemptId);
+  if (!a) return null;
+  const str = (v: unknown) => (typeof v === "string" && v ? v : null);
+  return {
+    connectivity: str(a.connectivity_status) ?? "unknown",
+    durationSec: typeof a.duration_in_seconds === "number" ? a.duration_in_seconds : 0,
+    endedBy: str(a.ended_by),
+    failureReason: str(a.failure_reason),
+    ended: Boolean(str(a.end_datetime)),
+  };
+}

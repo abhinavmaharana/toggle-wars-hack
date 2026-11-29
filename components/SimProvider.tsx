@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { FLAG_POLICY, initialState, inr, type SimState } from "@/lib/sim";
 import type { CheckId } from "@/lib/trust";
+import type { DemoPhoneStartResponse, DemoPhoneState, DemoStepStatus } from "@/lib/demo-phone-types";
 
 // Console state, backed by the server. The server sends simulated orders through Flagsmith
 // (POST /api/simulate), rebuilds this SimState from what it actually recorded (GET /api/state), and
@@ -16,6 +17,13 @@ export const STEP_TAGS = ["internal", "team", "5% live", "34/33/33", "95/5"] as 
 const BATCH = 25;
 const PAUSE_MS = 700;
 const POLL_MS = 5000;
+/** Presenter's phone: poll fast while a call or message is still moving, slowly otherwise. */
+const PHONE_FAST_MS = 2000;
+const PHONE_SLOW_MS = 15000;
+const PHONE_MISSING_MS = 60000;
+const TERMINAL: ReadonlySet<DemoStepStatus> = new Set(["completed", "read", "failed", "no_answer", "off"]);
+export const phoneActive = (p: DemoPhoneState | null) =>
+  Boolean(p?.run && (!TERMINAL.has(p.run.call.status) || !TERMINAL.has(p.run.whatsapp.status)));
 
 export type FlagsmithReadout = {
   experimentId: number;
@@ -40,6 +48,12 @@ type Ctx = {
   experimentId: number | null;
   /** Start orders is starting a new Flagsmith experiment first. */
   starting: boolean;
+  /** Reset is ending the experiment in Flagsmith and clearing the console. */
+  resetting: boolean;
+  /** When the current start began (ms since epoch), for the "waking up" hint. Null when not starting. */
+  startingAt: number | null;
+  /** The presenter's real call + WhatsApp for this run (GET /api/demo-phone). Null until known or when the route is missing. */
+  phone: DemoPhoneState | null;
   toggleRun: () => void;
   /** Start the order stream once per visit, so Live opens with motion. */
   autoStart: () => void;
@@ -91,6 +105,12 @@ export function SimProvider({ children }: { children: React.ReactNode }) {
   const [canDrive, setCanDrive] = useState(false);
   const [experimentId, setExperimentId] = useState<number | null>(null);
   const [starting, setStarting] = useState(false);
+  const [startingAt, setStartingAt] = useState<number | null>(null);
+  const [resetting, setResetting] = useState(false);
+  const [phone, setPhone] = useState<DemoPhoneState | null>(null);
+  /** Bumped after a demo-phone start so the poller re-reads at once. */
+  const [phoneKick, setPhoneKick] = useState(0);
+  const lastState = useRef<StateResponse | null>(null);
   const [broken, setBroken] = useState<ReadonlySet<CheckId>>(new Set());
   const [outage, setOutage] = useState(false);
   const [unlocked, setUnlocked] = useState(false);
@@ -114,6 +134,7 @@ export function SimProvider({ children }: { children: React.ReactNode }) {
       const r = await fetch("/api/state", { cache: "no-store" });
       if (!r.ok) return null;
       const j = (await r.json()) as StateResponse;
+      lastState.current = j;
       setSim({ ...j.sim, seen: new Uint8Array(0) });
       setStage(j.rollout.stage);
       setDeployed(j.rollout.policyThreshold);
@@ -182,6 +203,44 @@ export function SimProvider({ children }: { children: React.ReactNode }) {
       .catch(() => {});
   }, []);
 
+  // Presenter's phone: read the real call and WhatsApp status for this run. A missing route (404) or
+  // an error only slows the poll down; it never touches the simulation.
+  useEffect(() => {
+    let live = true;
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const tick = async () => {
+      let next = PHONE_MISSING_MS;
+      try {
+        const r = await fetch("/api/demo-phone", { cache: "no-store" });
+        if (r.ok) {
+          const j = (await r.json()) as DemoPhoneState;
+          if (!live) return;
+          setPhone(j);
+          next = phoneActive(j) ? PHONE_FAST_MS : PHONE_SLOW_MS;
+        }
+      } catch {
+        /* keep the last state */
+      }
+      if (live) t = setTimeout(tick, next);
+    };
+    t = setTimeout(tick, phoneKick ? 300 : 0);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [phoneKick]);
+
+  /** Fire-and-forget: ask the server to place the presenter's real call and WhatsApp for a fresh run. */
+  const startPhone = useCallback((runId: string) => {
+    fetch("/api/demo-phone", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ runId }) })
+      .then((r) => (r.ok ? (r.json() as Promise<DemoPhoneStartResponse>) : null))
+      .then((j) => {
+        if (j) setPhone({ configured: j.configured, canCall: j.canCall, run: j.run });
+        setPhoneKick((k) => k + 1);
+      })
+      .catch(() => {});
+  }, []);
+
   const rollout = useCallback(
     async (
       action: "advance" | "start_experiment" | "deploy_policy" | "kill" | "reset",
@@ -232,6 +291,9 @@ export function SimProvider({ children }: { children: React.ReactNode }) {
       canDrive,
       experimentId,
       starting,
+      startingAt,
+      resetting,
+      phone,
       broken,
       outage,
       toggleOutage: () => setOutage((o) => !o),
@@ -246,6 +308,7 @@ export function SimProvider({ children }: { children: React.ReactNode }) {
         if (running) return setRunning(false);
         if (starting) return;
         setStarting(true);
+        setStartingAt(Date.now());
         void (async () => {
           try {
             // Re-check with the server rather than trusting a locked state from page load.
@@ -256,10 +319,14 @@ export function SimProvider({ children }: { children: React.ReactNode }) {
             if ((fresh?.rollout.stage ?? stage) < 3) {
               const ok = await rollout("start_experiment", () => "New Flagsmith experiment started, 34/33/33. Sending orders…");
               if (!ok) return;
+              const st = lastState.current;
+              // Only when this browser may place real calls (the server says so); never blocks the run.
+              if ((st?.unlocked ?? fresh?.unlocked ?? unlocked) && phone?.canCall !== false) startPhone(String(st?.rollout.experiment?.id ?? Date.now()));
             }
             setRunning(true);
           } finally {
             setStarting(false);
+            setStartingAt(null);
           }
         })();
       },
@@ -270,7 +337,10 @@ export function SimProvider({ children }: { children: React.ReactNode }) {
       },
       reset: () => {
         setRunning(false);
-        void rollout("reset", () => "Reset: experiment ended in Flagsmith and the console is cleared. Press Start orders for a fresh run.");
+        setResetting(true);
+        void rollout("reset", () => "Reset: experiment ended in Flagsmith and the console is cleared. Press Run the experiment for a fresh run.").finally(() =>
+          setResetting(false),
+        );
       },
       toggleBroken: (id) =>
         setBroken((b) => {
@@ -285,7 +355,7 @@ export function SimProvider({ children }: { children: React.ReactNode }) {
       advance: () =>
         void rollout("advance", (j) => (j.stage === 3 ? "New Flagsmith experiment started, 34/33/33" : `Rollout moved to ${STEPS[j.stage]}`)),
     }),
-    [sim, loaded, running, stage, deployed, flagsmith, canDrive, experimentId, starting, broken, outage, unlocked, dialogOpen, toast, say, rollout, refresh],
+    [sim, loaded, running, stage, deployed, flagsmith, canDrive, experimentId, starting, startingAt, resetting, phone, broken, outage, unlocked, dialogOpen, toast, say, rollout, refresh, startPhone],
   );
 
   return <SimContext.Provider value={value}>{children}</SimContext.Provider>;
