@@ -38,7 +38,7 @@ A **Demo tour** button in the nav walks through the whole story.
 - **The cart-value cut is our code, not Flagsmith's.** Flagsmith's results page reports `net_saved_inr` per arm; it has no breakdown by cart value, so the threshold is computed by `lib/policy.ts` from the orders the server recorded.
 - Flagsmith Experimentation is in **beta**. Reading results and starting or ending experiments uses the endpoints the Flagsmith dashboard itself calls (not yet in the public docs); `/api/results` falls back to local counts if they fail.
 - **Simulated orders never contact anyone.** A real AI call happens only for a real order (`simulated: false`) in the `ai_voice` arm, with the passcode, at most `SARVAM_MAX_CALLS_PER_HOUR` (default 5) an hour and once per order. The call opens with the script stored in Flagsmith's `ai_voice` variant. Without a Sarvam agent configured, `/api/call` returns `mode: "web"`: test the agent from the Sarvam dashboard instead. WhatsApp delivery is not built (no WhatsApp Business provider); a real WhatsApp-arm order is recorded as a failed nudge.
-- **The presenter's phone is real, and only that.** When the presenter starts a run with the passcode, one real Sarvam AI call and one real Twilio WhatsApp go to the presenter's own number (`DEMO_PHONE`), at most `DEMO_PHONE_MAX_PER_HOUR` (default 6) runs an hour. They are not counted in the results. Sarvam has no live call-status API, so the console shows "Call placed" until Sarvam's analytics logs the outcome (answered, no answer, failed), usually a minute or so after the call ends.
+- **The presenter's phone is real, and only that.** When a run starts with the controls unlocked (passcode, or `demo_controls_open` on), one real Sarvam AI call and one real Twilio WhatsApp go to the presenter's own number (`DEMO_PHONE`), at most `DEMO_PHONE_MAX_PER_HOUR` (default 6) runs an hour. They are not counted in the results. Sarvam has no live call-status API, so the console shows "Call placed" until Sarvam's analytics logs the outcome (answered, no answer, failed), usually a minute or so after the call ends.
 - Still to come: the server-side trust checks (`/api/trust`). The Trust Panel still computes from the console state.
 
 ## Run it
@@ -76,7 +76,7 @@ Environment variables (see `BACKEND.md`; never commit them):
 | `SARVAM_APP_ID`, `SARVAM_APP_VERSION` | The PrepaidPilot voice agent and its committed version |
 | `SARVAM_CONNECTION_ID`, `SARVAM_AGENT_PHONE` | The telephony connection and the number the agent calls from |
 | `SARVAM_MAX_CALLS_PER_HOUR` | Optional cap on real calls, default 5 |
-| `DEMO_PHONE` | The presenter's own number (E.164, e.g. `+919876543210`). A run started with the passcode calls and WhatsApps it once. Unset: nothing real is sent |
+| `DEMO_PHONE` | The presenter's own number (E.164, e.g. `+919876543210`). Each fresh run started with the controls unlocked calls and WhatsApps it once (capped per hour). Unset: nothing real is sent |
 | `DEMO_PHONE_MAX_PER_HOUR` | Optional cap on real demo runs, default 6 |
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` | Twilio account, for the WhatsApp message |
 | `TWILIO_WHATSAPP_FROM` | WhatsApp sender: the sandbox `whatsapp:+14155238886` (join it from your phone first) or your approved sender |
@@ -104,7 +104,7 @@ npm run build
 | `GET/POST /api/rollout` | Ladder state; `advance`, `deploy_policy`, `kill` (passcode) |
 | `GET /api/state` | Everything the console reads, in one call |
 | `POST /api/call` | `{ orderId, phone }` places the Sarvam AI call for a real `ai_voice` order (passcode); the phone must match the order. `mode: "outbound"` with an `attemptId`, or `mode: "web"` with the reason |
-| `GET/POST /api/demo-phone` | The presenter's phone. `POST { runId }` (passcode) sends one real Sarvam call and one Twilio WhatsApp to `DEMO_PHONE`, once per run; `GET` returns both statuses with the number masked to its last 4 digits. Not counted in results |
+| `GET/POST /api/demo-phone` | The presenter's phone. `POST { runId }` (controls unlocked; the number is fixed and capped) sends one real Sarvam call and one Twilio WhatsApp to `DEMO_PHONE`, once per run; `GET` returns both statuses with the number masked to its last 4 digits. Not counted in results |
 
 Local state (orders, events, rollout) lives in `.data/store.json`, gitignored. It holds hashed identities only, never a phone number.
 
