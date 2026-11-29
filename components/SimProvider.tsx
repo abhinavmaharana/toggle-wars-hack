@@ -118,6 +118,8 @@ export function SimProvider({ children }: { children: React.ReactNode }) {
   const [toast, setToast] = useState("");
   const hide = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const started = useRef(false);
+  /** The run the presenter's phone last rang for; cleared by Reset. */
+  const phoneRun = useRef<string | null>(null);
   const outageRef = useRef(outage);
   useEffect(() => {
     outageRef.current = outage;
@@ -319,9 +321,15 @@ export function SimProvider({ children }: { children: React.ReactNode }) {
             if ((fresh?.rollout.stage ?? stage) < 3) {
               const ok = await rollout("start_experiment", () => "New Flagsmith experiment started, 34/33/33. Sending orders…");
               if (!ok) return;
-              const st = lastState.current;
-              // Only when this browser may place real calls (the server says so); never blocks the run.
-              if ((st?.unlocked ?? fresh?.unlocked ?? unlocked) && phone?.canCall !== false) startPhone(String(st?.rollout.experiment?.id ?? Date.now()));
+            }
+            // The presenter's real call + WhatsApp: once per run, whatever the stage (a fresh
+            // experiment, or orders under a shipped rule). Resume doesn't ring again; Reset re-arms it.
+            const st = lastState.current;
+            const expId = st?.rollout.experiment?.id;
+            const runId = expId ? String(expId) : (phoneRun.current ?? `run-${Date.now()}`);
+            if (runId !== phoneRun.current && (st?.unlocked ?? fresh?.unlocked ?? unlocked) && phone?.canCall !== false) {
+              phoneRun.current = runId;
+              startPhone(runId);
             }
             setRunning(true);
           } finally {
@@ -338,6 +346,7 @@ export function SimProvider({ children }: { children: React.ReactNode }) {
       reset: () => {
         setRunning(false);
         setResetting(true);
+        phoneRun.current = null;
         void rollout("reset", () => "Reset: experiment ended in Flagsmith and the console is cleared. Press Run the experiment for a fresh run.").finally(() =>
           setResetting(false),
         );
