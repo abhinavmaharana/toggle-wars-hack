@@ -82,7 +82,9 @@ async function placeCallOnce(phone: string, s: CallScript, meta: { orderId: stri
       app_version: version,
       connection_config: { connection_id: e.SARVAM_CONNECTION_ID, agent_phone_number: e.SARVAM_AGENT_PHONE },
       ...(s.variables ? { agent_variables: s.variables } : {}),
-      app_overrides: { initial_bot_message: s.script, ...(language ? { initial_language_name: language } : {}) },
+      // With order variables, the agent's own greeting (which uses them) opens the call; otherwise
+      // the Flagsmith script does.
+      app_overrides: { ...(s.variables ? {} : { initial_bot_message: s.script }), ...(language ? { initial_language_name: language } : {}) },
     },
     user_config: { user_phone_number: phone },
   };

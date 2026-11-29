@@ -20,8 +20,6 @@ const SARVAM_POLL_MS = 10_000;
 // Stop asking providers about a run after this long.
 const WATCH_MS = 30 * 60_000;
 
-const FALLBACK_CALL =
-  "Namaste! This is PrepaidPilot calling about your Cash on Delivery order. If you pay online now, you get 30 rupees off. Shall I send you the payment link?";
 const FALLBACK_WHATSAPP = "Pay online for your Cash on Delivery order now and get ₹30 off. Reply YES for the payment link.";
 
 type Internal = {
@@ -164,7 +162,10 @@ async function start(runId: string, canCall: boolean): Promise<DemoPhoneStartRes
   s.starts.push(Date.now());
 
   const [voice, wa] = await Promise.all([armConfig("ai_voice"), armConfig("whatsapp")]);
-  const script = voice?.script?.trim() || FALLBACK_CALL;
+  // What the agent says first: its greeting (in the Sarvam dashboard) filled with this order. The
+  // offer amount comes from the Flagsmith ai_voice variant.
+  const o = demoOrder(runId, voice?.offer_inr ?? 30);
+  const script = `नमस्ते! मैं ${o.store_name} से बोल रही हूँ। आपका ${o.item_name} का ऑर्डर, ₹${o.cart_value_inr}, ${o.payment_method} पर है। अभी UPI से पेमेंट करें तो ₹${o.offer_inr} की छूट मिलेगी। क्या मैं आपको पेमेंट लिंक भेज दूँ?`;
   const message = whatsappText(wa);
 
   const run: DemoPhoneRun = {

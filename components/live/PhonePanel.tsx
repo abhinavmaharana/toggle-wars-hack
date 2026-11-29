@@ -317,7 +317,7 @@ function FlagNote() {
         </svg>
         <code>{FLAG_EXPERIMENT}</code>
       </span>
-      <span>Both texts are this flag&apos;s variants in Flagsmith. Change the flag, the message changes; no redeploy.</span>
+      <span>The WhatsApp text and the call&apos;s offer come from this flag&apos;s variants in Flagsmith. Change the flag, they change; no redeploy.</span>
     </p>
   );
 }
