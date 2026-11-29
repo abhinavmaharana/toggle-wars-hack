@@ -23,22 +23,12 @@ A **Trust Panel** runs four checks before you believe a result: arm sizes match 
 
 | Route | What it shows |
 |---|---|
-| `/` | The idea, the policy chart and the rollout |
+| `/` | The idea, the policy chart and the rollout. The hero and chart show the server's Flagsmith run once it has 300+ orders, and a local demo before that |
 | `/live` | Live experiment console: policy, strategy comparison, lift ranges, rollout ladder, outage drill |
 | `/shopper` | What the shopper sees; pick a cart value and the policy picks the nudge |
 | `/trust` | The four trust checks, with buttons to break each one on purpose |
 
 A **Demo tour** button in the nav walks through the whole story.
-
-## Honest about what is real
-
-- **All traffic is simulated** and labelled so. The server simulator (`POST /api/simulate`, seed 1, same draws as `lib/sim.ts`) sends fake orders through the real pipeline: Flagsmith assigns the arm, and exposures and `net_saved_inr` events go to the live Flagsmith experiment.
-- Costs and savings are **estimates**: about ₹250 expected loss per returned COD order, about ₹0.75 per WhatsApp marketing message (vendor-reported ₹0.70-0.80; offer messages are marketing, not utility), ₹5.50 per AI call, and a ₹30 prepaid discount on every converted order. The assumption that the call converts better on larger carts is a simulation choice, not a measured result.
-- The monthly figure assumes 10,000 COD orders a month.
-- **The cart-value cut is our code, not Flagsmith's.** Flagsmith's results page reports `net_saved_inr` per arm; it has no breakdown by cart value, so the threshold is computed by `lib/policy.ts` from the orders the server recorded.
-- Flagsmith Experimentation is in **beta**. Reading results and starting or ending experiments uses the endpoints the Flagsmith dashboard itself calls (not yet in the public docs); `/api/results` falls back to local counts if they fail.
-- **Simulated orders never contact anyone.** A real AI call happens only for a real order (`simulated: false`) in the `ai_voice` arm, with the passcode, at most `SARVAM_MAX_CALLS_PER_HOUR` (default 5) an hour and once per order. The call opens with the script stored in Flagsmith's `ai_voice` variant. Without a Sarvam agent configured, `/api/call` returns `mode: "web"`: test the agent from the Sarvam dashboard instead. WhatsApp delivery is not built (no WhatsApp Business provider); a real WhatsApp-arm order is recorded as a failed nudge.
-- Still to come: the server-side trust checks (`/api/trust`). The Trust Panel still computes from the console state.
 
 ## Run it
 
