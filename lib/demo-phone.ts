@@ -223,7 +223,7 @@ async function placeDemoCall(cur: Internal, phone: string, script: string, voice
     cur.lastSarvamPoll = Date.now();
     setStep(cur.run.call, "queued", "Call placed — your phone should ring now", "Sarvam reports the outcome once the call is logged.");
   } catch (e) {
-    const detail = e instanceof SarvamError ? e.message : "Unexpected error";
+    const detail = e instanceof SarvamError ? e.message : e instanceof Error ? `${e.name}: ${e.message}` : "Unexpected error";
     setStep(cur.run.call, "failed", "Failed: Sarvam did not place the call", detail.slice(0, 160));
   }
 }

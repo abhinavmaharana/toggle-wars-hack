@@ -64,8 +64,9 @@ export async function placeCall(phone: string, s: CallScript, meta: { orderId: s
   try {
     return await placeCallOnce(phone, s, meta);
   } catch (err) {
-    // An agent that doesn't define these variables may reject them: place the call without them.
-    if (err instanceof SarvamError && err.status === 422 && s.variables) return placeCallOnce(phone, { ...s, variables: undefined }, meta);
+    // If the order variables trip Sarvam up in any way, place the plain call instead (it worked
+    // before variables were added), so the demo still rings.
+    if (s.variables) return placeCallOnce(phone, { ...s, variables: undefined }, meta);
     throw err;
   }
 }
@@ -108,7 +109,12 @@ async function placeCallOnce(phone: string, s: CallScript, meta: { orderId: stri
     } catch {}
     throw new SarvamError(`Sarvam returned ${res.status}${hint ? ` (${hint.slice(0, 200)})` : ""} for order ${meta.orderId}`, res.status);
   }
-  const j = JSON.parse(text) as { attempt_id?: string };
+  let j: { attempt_id?: string };
+  try {
+    j = JSON.parse(text) as { attempt_id?: string };
+  } catch {
+    throw new SarvamError(`Sarvam returned ${res.status} without JSON for order ${meta.orderId}`, res.status);
+  }
   if (!j.attempt_id) throw new SarvamError("Sarvam accepted the call but returned no attempt id", res.status);
   return j.attempt_id;
 }
