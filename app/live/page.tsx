@@ -12,8 +12,8 @@ import { MIN_ARM_ORDERS, computePolicy } from "@/lib/policy";
 import "@/components/live/live.css";
 
 /** Orders after which the story moves from "orders arrive" to "the flag sorts them" to "measuring". */
-const STEP1_UNTIL = 50;
-const STEP2_UNTIL = 150;
+const STEP1_UNTIL = 100;
+const STEP2_UNTIL = 250;
 
 export default function LivePage() {
   const { sim, running, starting, resetting, stage, toggleRun, outage, toggleOutage } = useSim();

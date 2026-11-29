@@ -6,10 +6,13 @@ import { COLORS, COST, inr2 } from "@/lib/sim";
 
 /** The three lanes in plain words. Index matches the cod_intervention arms (control, whatsapp, ai_voice). */
 export const LANES = [
-  { name: "Do nothing", short: "Nothing", cost: "No nudge, costs nothing", color: COLORS[0] },
-  { name: "WhatsApp message", short: "WhatsApp", cost: `${inr2(COST[1])} a message`, color: COLORS[1] },
-  { name: "AI voice call", short: "AI call", cost: `${inr2(COST[2])} a call`, color: COLORS[2] },
+  { name: "Do nothing", short: "Nothing", flag: "control", cost: "No nudge, costs nothing", price: "free", gets: "gets no message", color: COLORS[0] },
+  { name: "WhatsApp message", short: "WhatsApp", flag: "whatsapp", cost: `${inr2(COST[1])} a message`, price: inr2(COST[1]), gets: "gets a WhatsApp", color: COLORS[1] },
+  { name: "AI voice call", short: "AI call", flag: "ai_voice", cost: `${inr2(COST[2])} a call`, price: inr2(COST[2]), gets: "gets a phone call", color: COLORS[2] },
 ] as const;
+
+/** "Shopper #a3f9" from the 4-character tag the server sends, never more. */
+export const shopperName = (tag?: string) => (tag ? `Shopper #${tag.slice(0, 4)}` : "Simulated shopper");
 
 export type Mode = "preview" | "starting" | "live" | "paused" | "ended" | "shipped";
 
@@ -45,5 +48,7 @@ export function useNow(on: boolean, ms = 500): number {
 export const count = (n: number) => Math.round(n).toLocaleString("en-IN");
 export const pct = (x: number) => `${Math.round(x * 100)}%`;
 export const signed = (x: number) => (x >= 0 ? "+" : "−") + "₹" + Math.abs(x).toFixed(2);
+/** Rupees with paise, for per-order money: ₹14.20, −₹0.40. */
+export const rs = (x: number) => (x < 0 ? "−" : "") + "₹" + Math.abs(x).toFixed(2);
 /** A win probability in words-friendly form: never claims 0% or 100%. */
 export const chance = (p: number) => (p > 0.99 ? "over 99%" : p < 0.01 ? "under 1%" : `${Math.round(p * 100)}%`);

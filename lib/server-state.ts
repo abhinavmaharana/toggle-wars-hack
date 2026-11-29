@@ -8,6 +8,9 @@ import { ARM_KEYS, allEvents, allOrders, getRollout } from "./store";
 
 export type WireSimState = Omit<SimState, "seen">;
 
+/** A short, display-only shopper tag: the first 4 hex characters of the hashed identity, never more. */
+const shopperTag = (identity: string): string | undefined => /^[0-9a-f]{4}/i.exec(identity)?.[0].toLowerCase();
+
 export function buildSimState(): WireSimState {
   const per = new Map<string, { conv: boolean; canc: boolean; net: number | null }>();
   for (const e of allEvents()) {
@@ -38,7 +41,14 @@ export function buildSimState(): WireSimState {
     const r = per.get(o.orderId);
     const inExperiment =
       o.exposedAt !== null && r?.net !== null && r?.net !== undefined && (expId === null || o.experimentId === expId);
-    feed.unshift({ id, arm, cart: o.cartValueInr, converted: inExperiment ? r!.conv : Boolean(o.feedConverted), failOpen: o.failedOpen || undefined });
+    feed.unshift({
+      id,
+      arm,
+      cart: o.cartValueInr,
+      converted: inExperiment ? r!.conv : Boolean(o.feedConverted),
+      failOpen: o.failedOpen || undefined,
+      shopper: shopperTag(o.identity),
+    });
     if (feed.length > 5) feed.pop();
     if (!inExperiment) return;
 

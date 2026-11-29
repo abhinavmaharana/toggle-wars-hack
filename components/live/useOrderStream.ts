@@ -3,10 +3,15 @@
 import { useEffect, useRef, useState } from "react";
 import type { OrderEvent } from "@/lib/sim";
 
-const FEED_MAX = 6;
+const FEED_MAX = 5;
 const LANE_MAX = 4;
-/** Gap between orders dripping into view. The server returns them five at a time. */
-const DRIP_MS = 220;
+/** Gap between orders dripping into view. The server returns the newest five per round trip, so the
+ * gap stretches to fill the time between round trips, keeping the stream steady instead of bursty. */
+const DRIP_MIN = 170;
+const DRIP_MAX = 520;
+const DRIP_FIRST = 320;
+
+const newest = (a: OrderEvent, b: OrderEvent) => b.id - a.id;
 
 type Stream = {
   /** Newest first: the orders shown arriving in step 1. */
@@ -27,7 +32,8 @@ export function useOrderStream(feed: OrderEvent[], nextId: number, running: bool
   const [rate, setRate] = useState(0);
   const shown = useRef(0);
   const lastNext = useRef(nextId);
-  const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const lastBatchAt = useRef(0);
+  const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
   const nextRef = useRef(nextId);
   const samples = useRef<[number, number][]>([]);
 
@@ -36,33 +42,43 @@ export function useOrderStream(feed: OrderEvent[], nextId: number, running: bool
   }, [nextId]);
 
   useEffect(() => {
+    const later = (fn: () => void, ms: number) => {
+      const t = setTimeout(() => {
+        timers.current.delete(t);
+        fn();
+      }, ms);
+      timers.current.add(t);
+    };
     // The server's ids restart after a reset: clear the stream.
     if (nextId < lastNext.current) {
       shown.current = 0;
-      timers.current.push(
-        setTimeout(() => {
-          setOrders([]);
-          setLanes([[], [], []]);
-        }, 0),
-      );
+      lastBatchAt.current = 0;
+      timers.current.forEach(clearTimeout);
+      timers.current.clear();
+      later(() => {
+        setOrders([]);
+        setLanes([[], [], []]);
+      }, 0);
     }
     lastNext.current = nextId;
     const fresh = feed.filter((e) => e.id > shown.current).sort((a, b) => a.id - b.id);
     if (!fresh.length) return;
     shown.current = fresh[fresh.length - 1].id;
+    const now = performance.now();
+    const since = lastBatchAt.current ? now - lastBatchAt.current : 0;
+    lastBatchAt.current = now;
+    const gap = since ? Math.min(DRIP_MAX, Math.max(DRIP_MIN, (since * 0.85) / fresh.length)) : DRIP_FIRST;
     fresh.forEach((e, i) => {
-      timers.current.push(
-        setTimeout(() => {
-          setOrders((o) => [e, ...o.filter((x) => x.id !== e.id)].slice(0, FEED_MAX));
-          setLanes((l) => l.map((x, k) => (k === e.arm ? [e, ...x.filter((y) => y.id !== e.id)].slice(0, LANE_MAX) : x)) as Stream["lanes"]);
-        }, i * DRIP_MS),
-      );
+      later(() => {
+        setOrders((o) => [e, ...o.filter((x) => x.id !== e.id)].sort(newest).slice(0, FEED_MAX));
+        setLanes((l) => l.map((x, k) => (k === e.arm ? [e, ...x.filter((y) => y.id !== e.id)].sort(newest).slice(0, LANE_MAX) : x)) as Stream["lanes"]);
+      }, i * gap);
     });
   }, [feed, nextId]);
 
   useEffect(() => {
-    const list = timers.current;
-    return () => list.forEach(clearTimeout);
+    const set = timers.current;
+    return () => set.forEach(clearTimeout);
   }, []);
 
   useEffect(() => {

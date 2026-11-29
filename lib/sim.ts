@@ -63,7 +63,15 @@ export type ArmStats = {
   syy: number;
   sxy: number;
 };
-export type OrderEvent = { id: number; arm: ArmIndex; cart: number; converted: boolean; failOpen?: boolean };
+export type OrderEvent = {
+  id: number;
+  arm: ArmIndex;
+  cart: number;
+  converted: boolean;
+  failOpen?: boolean;
+  /** First 4 hex characters of the hashed shopper identity, for display ("Shopper #a3f9"). Never more. */
+  shopper?: string;
+};
 
 export type SimState = {
   seed: number;
